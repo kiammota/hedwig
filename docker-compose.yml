@@ -53,6 +53,7 @@ services:
       - 'if [ -z "$${MONGODB_URI:-}" ]; then if [ "${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then export MONGODB_URI="mongodb://${HEDWIG_MONGO_USER:-hedwig}:${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}@mongodb:27017/hedwig?authSource=admin&serverSelectionTimeoutMS=5000"; else export MONGODB_URI="mongodb://${HEDWIG_MONGO_USER:-hedwig}:${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}@mongodb:27017/hedwig?authSource=admin&tls=true&tlsCAFile=/run/mongodb-ca/ca.pem&serverSelectionTimeoutMS=5000"; fi; fi; exec ./hedwig serve'
     environment:
       HEDWIG_ADDR: "${HEDWIG_ADDR:-:3060}"
+      HEDWIG_BUILD_TYPE: "${HEDWIG_BUILD_TYPE:-release}"
       HEDWIG_ADMIN_TOKEN: ${HEDWIG_ADMIN_TOKEN:?Set HEDWIG_ADMIN_TOKEN in .env}
       HEDWIG_MONGO_ENABLE_TLS: "${HEDWIG_MONGO_ENABLE_TLS:-true}"
       MONGODB_URI: "${MONGODB_URI:-}"

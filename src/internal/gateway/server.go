@@ -43,6 +43,7 @@ type serverOptions struct {
 	consoleUsername  string
 	consolePassword  string
 	consoleDiag      ConsoleDiagnostics
+	buildType        string
 }
 
 // WithTemplates sets the template resolver for delivery channels.
@@ -108,6 +109,17 @@ func WithEvolutionHealth(h *evolution.HealthCache) Option {
 	}
 }
 
+// WithBuildType sets the gateway build type ("dev" or "release", defaulting to "release").
+func WithBuildType(buildType string) Option {
+	return func(o *serverOptions) {
+		if strings.EqualFold(strings.TrimSpace(buildType), "dev") {
+			o.buildType = "dev"
+		} else {
+			o.buildType = "release"
+		}
+	}
+}
+
 // WithClock overrides the clock (intended for tests).
 func WithClock(now func() time.Time) Option {
 	return func(o *serverOptions) { o.now = now }
@@ -129,11 +141,12 @@ type server struct {
 	catalogInspector core.CatalogInspector
 	consoleSessions  *consoleSessionManager
 	consoleDiag      ConsoleDiagnostics
+	buildType        string
 }
 
 // NewServer constructs the HTTP handler with all routes, auth, and observability middleware.
 func NewServer(store core.Store, limits core.Limits, adminToken string, opts ...Option) http.Handler {
-	cfg := serverOptions{now: time.Now}
+	cfg := serverOptions{now: time.Now, buildType: "release"}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
@@ -167,6 +180,7 @@ func NewServer(store core.Store, limits core.Limits, adminToken string, opts ...
 		catalogInspector: cfg.catalogInspector,
 		consoleSessions:  newConsoleSessionManager(cfg.consoleUsername, cfg.consolePassword, cfg.now),
 		consoleDiag:      cfg.consoleDiag,
+		buildType:        cfg.buildType,
 	}
 
 	mux := http.NewServeMux()
@@ -198,6 +212,11 @@ func NewServer(store core.Store, limits core.Limits, adminToken string, opts ...
 	staticHandler := newConsoleStaticHandler()
 	mux.Handle("GET /{$}", staticHandler)
 	mux.Handle("GET /assets/", staticHandler)
+	if s.buildType == "dev" {
+		mux.HandleFunc("GET /hedwig/swagger", serveSwaggerUI)
+		mux.HandleFunc("GET /hedwig/swagger/", serveSwaggerUI)
+		mux.HandleFunc("GET /hedwig/swagger/openapi.yaml", serveSwaggerSpec)
+	}
 	return withObservability(s.withAuth(mux), s.metrics)
 }
 
@@ -218,7 +237,8 @@ func secureEqual(a, b string) bool {
 func (s *server) withAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Public health check, webhook endpoints, console static assets, and console login bypass bearer auth.
-		if (r.Method == http.MethodGet && (r.URL.Path == "/hedwig" || r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/assets/"))) ||
+		if (r.Method == http.MethodGet && (r.URL.Path == "/hedwig" || r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/assets/") ||
+			(s.buildType == "dev" && (r.URL.Path == "/hedwig/swagger" || r.URL.Path == "/hedwig/swagger/" || r.URL.Path == "/hedwig/swagger/openapi.yaml")))) ||
 			r.URL.Path == "/webhooks/whatsapp" ||
 			r.URL.Path == "/webhooks/evolution" ||
 			(r.Method == http.MethodPost && r.URL.Path == "/console/api/login") {

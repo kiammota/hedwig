@@ -18,7 +18,7 @@ Many applications need a short code to confirm an email address, a phone number,
 - API keys (`cg_live_...`) are stored only as SHA-256 hashes.
 - MongoDB runs with authentication and mandatory TLS in the bundled stack.
 - Prometheus metrics and structured JSON logs (with automatic redaction of codes, keys, and masked recipients).
-- [Kickstart guide](docs/kickstart.md), [Web Console guide](docs/console.md), [OpenAPI specification](docs/openapi.yaml), [Bruno collection](bruno/), [Email delivery guide](docs/email-delivery.md), and [WhatsApp delivery guide](docs/whatsapp-delivery.md).
+- [Kickstart guide](docs/kickstart.md), [Environment variables](docs/env.md), [Web Console guide](docs/console.md), [OpenAPI specification](docs/openapi.yaml), [Bruno collection](bruno/), [Email delivery guide](docs/email-delivery.md), and [WhatsApp delivery guide](docs/whatsapp-delivery.md).
 
 ## Quick start
 

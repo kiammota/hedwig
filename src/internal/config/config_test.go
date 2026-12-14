@@ -332,3 +332,28 @@ func TestLoadEvolutionAndProviderResolution(t *testing.T) {
 		t.Fatalf("ResolveWhatsAppProvider explicit = (%q, %q, %v)", prov, src, err)
 	}
 }
+
+func TestLoadBuildTypeFromEnv(t *testing.T) {
+	t.Setenv("HEDWIG_BUILD_TYPE", "")
+	bt, err := LoadBuildTypeFromEnv()
+	if err != nil || bt != "release" {
+		t.Fatalf("empty HEDWIG_BUILD_TYPE = %q, %v; want release", bt, err)
+	}
+
+	t.Setenv("HEDWIG_BUILD_TYPE", "  DEV ")
+	bt, err = LoadBuildTypeFromEnv()
+	if err != nil || bt != "dev" {
+		t.Fatalf("DEV = %q, %v; want dev", bt, err)
+	}
+
+	t.Setenv("HEDWIG_BUILD_TYPE", "release")
+	bt, err = LoadBuildTypeFromEnv()
+	if err != nil || bt != "release" {
+		t.Fatalf("release = %q, %v; want release", bt, err)
+	}
+
+	t.Setenv("HEDWIG_BUILD_TYPE", "staging")
+	if _, err := LoadBuildTypeFromEnv(); err == nil {
+		t.Fatal("expected error for invalid HEDWIG_BUILD_TYPE")
+	}
+}

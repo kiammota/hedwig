@@ -133,8 +133,15 @@ func run() error {
 		return fmt.Errorf("validate template providers: %w", err)
 	}
 
+	buildType, err := config.LoadBuildTypeFromEnv()
+	if err != nil {
+		return err
+	}
+	slog.Info("build type configured", "build_type", buildType)
+
 	opts := []gateway.Option{
 		gateway.WithTemplates(templates),
+		gateway.WithBuildType(buildType),
 	}
 
 	smtpCfg, err := config.LoadSMTPFromEnv()

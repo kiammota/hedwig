@@ -370,3 +370,17 @@ func ResolveWhatsAppProvider(waCfg *WhatsAppSettings, evoCfg *EvolutionSettings)
 		return "", "none", nil
 	}
 }
+
+// LoadBuildTypeFromEnv reads HEDWIG_BUILD_TYPE ("dev" or "release", defaulting to "release").
+func LoadBuildTypeFromEnv() (string, error) {
+	bt := strings.ToLower(strings.TrimSpace(os.Getenv("HEDWIG_BUILD_TYPE")))
+	if bt == "" {
+		return "release", nil
+	}
+	switch bt {
+	case "dev", "release":
+		return bt, nil
+	default:
+		return "", errors.New("HEDWIG_BUILD_TYPE must be dev or release")
+	}
+}

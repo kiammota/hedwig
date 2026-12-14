@@ -673,3 +673,68 @@ func TestSendEmailLogsMaskAddressAndOmitCodeAndMetricsRouteIsConstant(t *testing
 		t.Fatalf("RouteLabel fallback = %q, want POST /hedwig/send/email", got)
 	}
 }
+
+func TestSwaggerRouteDevMode(t *testing.T) {
+	handler := gateway.NewServer(newTestMemStore(), testLimits(), testAdminToken, gateway.WithBuildType("dev"))
+
+	for _, path := range []string{"/hedwig/swagger", "/hedwig/swagger/"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", path, rec.Code)
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/html") {
+			t.Fatalf("GET %s Content-Type = %q, want text/html", path, ct)
+		}
+		if !strings.Contains(rec.Body.String(), "/hedwig/swagger/openapi.yaml") {
+			t.Fatalf("GET %s body missing openapi.yaml reference", path)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/hedwig/swagger/openapi.yaml", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /hedwig/swagger/openapi.yaml = %d, want 200", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "openapi: 3.1.0") {
+		t.Fatalf("GET /hedwig/swagger/openapi.yaml missing openapi header")
+	}
+}
+
+func TestSwaggerRouteReleaseMode(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts []gateway.Option
+	}{
+		{name: "default", opts: nil},
+		{name: "explicit_release", opts: []gateway.Option{gateway.WithBuildType("release")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := gateway.NewServer(newTestMemStore(), testLimits(), testAdminToken, tc.opts...)
+			for _, path := range []string{"/hedwig/swagger", "/hedwig/swagger/", "/hedwig/swagger/openapi.yaml"} {
+				// Without token: rejected by auth middleware
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				if rec.Code != http.StatusUnauthorized {
+					t.Fatalf("GET %s without token = %d, want 401", path, rec.Code)
+				}
+				// Even with valid service token: route is not registered (404)
+				reqAuth := httptest.NewRequest(http.MethodGet, path, nil)
+				reqAuth.Header.Set("Authorization", "Bearer "+testAlphaKey)
+				recAuth := httptest.NewRecorder()
+				handler.ServeHTTP(recAuth, reqAuth)
+				wantCode := http.StatusNotFound
+				if path == "/hedwig/swagger" {
+					// Matches DELETE /hedwig/{owner} when GET /hedwig/swagger is unregistered.
+					wantCode = http.StatusMethodNotAllowed
+				}
+				if recAuth.Code != wantCode {
+					t.Fatalf("GET %s with token = %d, want %d", path, recAuth.Code, wantCode)
+				}
+			}
+		})
+	}
+}

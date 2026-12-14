@@ -111,7 +111,7 @@ func TestManagerRejectsInvalidDocumentWithoutReplacingCurrentCatalog(t *testing.
 	if err := manager.SaveTemplate("alpha", invalid); err == nil {
 		t.Fatal("SaveTemplate accepted an invalid message body")
 	}
-	if _, err := manager.ResolveEmail("alpha", "login", "en"); err != nil {
+	if _, _, err := manager.ResolveEmail("alpha", "login", "en"); err != nil {
 		t.Fatalf("invalid save replaced active catalog: %v", err)
 	}
 }

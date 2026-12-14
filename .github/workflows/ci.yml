@@ -89,6 +89,10 @@ jobs:
         working-directory: src
         run: go mod download
 
+      - name: Run static analysis
+        working-directory: src
+        run: go vet ./...
+
       - name: Run tests with race detector (MongoDB TLS enabled)
         working-directory: src
         run: go test -race -count=1 ./...

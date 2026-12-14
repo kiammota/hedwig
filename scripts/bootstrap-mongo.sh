@@ -6,8 +6,8 @@ set -eu
 
 : "${MONGO_ROOT_USERNAME:?MONGO_ROOT_USERNAME must be set}"
 : "${MONGO_ROOT_PASSWORD:?MONGO_ROOT_PASSWORD must be set}"
-: "${CODEGEN_MONGO_USER:?CODEGEN_MONGO_USER must be set}"
-: "${CODEGEN_MONGO_PASSWORD:?CODEGEN_MONGO_PASSWORD must be set}"
+: "${HEDWIG_MONGO_USER:?HEDWIG_MONGO_USER must be set}"
+: "${HEDWIG_MONGO_PASSWORD:?HEDWIG_MONGO_PASSWORD must be set}"
 
 MONGO_TLS=${MONGO_TLS:-true}
 CA_FILE=${MONGO_TLS_CA_FILE:-/certs/ca.pem}
@@ -76,10 +76,10 @@ mongosh_conn \
   --password "$MONGO_ROOT_PASSWORD" \
   --authenticationDatabase admin \
   --eval '
-    const appDb = db.getSiblingDB("codegen-codes");
-    const username = process.env.CODEGEN_MONGO_USER;
-    const password = process.env.CODEGEN_MONGO_PASSWORD;
-    const roles = [{ role: "readWrite", db: "codegen-codes" }];
+    const appDb = db.getSiblingDB("hedwig");
+    const username = process.env.HEDWIG_MONGO_USER;
+    const password = process.env.HEDWIG_MONGO_PASSWORD;
+    const roles = [{ role: "readWrite", db: "hedwig" }];
 
     if (appDb.getUser(username) === null) {
       appDb.createUser({ user: username, pwd: password, roles });
@@ -90,9 +90,9 @@ mongosh_conn \
 
 log "Verifying the Hedwig application credentials..."
 mongosh_conn \
-  --username "$CODEGEN_MONGO_USER" \
-  --password "$CODEGEN_MONGO_PASSWORD" \
-  --authenticationDatabase codegen-codes \
+  --username "$HEDWIG_MONGO_USER" \
+  --password "$HEDWIG_MONGO_PASSWORD" \
+  --authenticationDatabase hedwig \
   --eval 'quit(db.runCommand({ ping: 1 }).ok === 1 ? 0 : 1)'
 
 log "MongoDB users are ready."

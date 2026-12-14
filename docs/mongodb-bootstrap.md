@@ -1,13 +1,13 @@
 # MongoDB User Bootstrap
 
-The Docker Compose stack uses `scripts/bootstrap-mongo.sh` to create and verify the MongoDB users required by Codegen API. The script is mounted read-only into the one-shot `mongo-bootstrap` container and runs after the MongoDB container has started.
+The Docker Compose stack uses `scripts/bootstrap-mongo.sh` to create and verify the MongoDB users required by Hedwig API. The script is mounted read-only into the one-shot `mongo-bootstrap` container and runs after the MongoDB container has started.
 
 ## Users created
 
 | User | Authentication database | Permissions |
 | --- | --- | --- |
 | `MONGO_ROOT_USERNAME` | `admin` | MongoDB `root` role; used only for administration and provisioning |
-| `CODEGEN_MONGO_USER` | `codegen-codes` | `readWrite` on `codegen-codes` only; used by Codegen API |
+| `HEDWIG_MONGO_USER` | `hedwig` | `readWrite` on `hedwig` only; used by Hedwig API |
 
 The bootstrap container shares the MongoDB network namespace and connects through `localhost`. On a fresh data volume, MongoDB's localhost exception allows the script to create the first administrator. It then authenticates as that administrator, creates or updates the application user, and verifies the application credentials.
 

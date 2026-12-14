@@ -36,7 +36,7 @@ fi
 
 mkdir -p "$CA_DIR" "$SERVER_DIR"
 umask 077
-TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/codegen-mongo-tls.XXXXXX")
+TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/hedwig-mongo-tls.XXXXXX")
 CA_TMP="$CA_DIR/.ca.pem.$$"
 SERVER_TMP="$SERVER_DIR/.server.pem.$$"
 
@@ -57,7 +57,7 @@ existing_certificate_is_valid() {
   openssl pkey -in "$SERVER_PEM" -noout >/dev/null 2>&1 || return 1
   openssl verify -CAfile "$CA_CERT" "$SERVER_PEM" >/dev/null 2>&1 || return 1
   openssl x509 -in "$SERVER_PEM" -noout -checkhost mongodb >/dev/null 2>&1 || return 1
-  openssl x509 -in "$SERVER_PEM" -noout -checkhost codegen-mongodb >/dev/null 2>&1 || return 1
+  openssl x509 -in "$SERVER_PEM" -noout -checkhost hedwig-mongodb >/dev/null 2>&1 || return 1
   openssl x509 -in "$SERVER_PEM" -noout -checkhost localhost >/dev/null 2>&1 || return 1
   openssl x509 -in "$SERVER_PEM" -noout -checkip 127.0.0.1 >/dev/null 2>&1 || return 1
 
@@ -83,7 +83,7 @@ fi
 openssl req -quiet -x509 -newkey rsa:3072 -nodes -sha256 -days 365 \
   -keyout "$TMP_DIR/ca.key" \
   -out "$TMP_DIR/ca.pem" \
-  -subj "/CN=Codegen MongoDB Development CA" \
+  -subj "/CN=Hedwig MongoDB Development CA" \
   -addext "basicConstraints=critical,CA:TRUE" \
   -addext "keyUsage=critical,keyCertSign,cRLSign"
 
@@ -93,7 +93,7 @@ openssl req -quiet -new -newkey rsa:3072 -nodes -sha256 \
   -subj "/CN=mongodb"
 
 cat > "$TMP_DIR/server.ext" <<'CERT_EXT'
-subjectAltName=DNS:mongodb,DNS:codegen-mongodb,DNS:localhost,IP:127.0.0.1
+subjectAltName=DNS:mongodb,DNS:hedwig-mongodb,DNS:localhost,IP:127.0.0.1
 basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature,keyEncipherment
 extendedKeyUsage=serverAuth
@@ -112,7 +112,7 @@ cat "$TMP_DIR/server.key" "$TMP_DIR/server.crt" > "$TMP_DIR/server.pem"
 # Validate the generated pair before publishing either file to the volumes.
 openssl verify -CAfile "$TMP_DIR/ca.pem" "$TMP_DIR/server.crt" >/dev/null
 openssl x509 -in "$TMP_DIR/server.crt" -noout -checkhost mongodb >/dev/null
-openssl x509 -in "$TMP_DIR/server.crt" -noout -checkhost codegen-mongodb >/dev/null
+openssl x509 -in "$TMP_DIR/server.crt" -noout -checkhost hedwig-mongodb >/dev/null
 openssl x509 -in "$TMP_DIR/server.crt" -noout -checkhost localhost >/dev/null
 openssl x509 -in "$TMP_DIR/server.crt" -noout -checkip 127.0.0.1 >/dev/null
 

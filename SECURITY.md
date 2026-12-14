@@ -9,19 +9,19 @@ Security fixes are applied to the current main branch. Run the latest released v
 Report vulnerabilities privately; do not publish exploit details in an issue.
 
 Email: **kiammota.contato@gmail.com**
-Subject: `Codegen - <short description>`
+Subject: `Hedwig - <short description>`
 
 Include the affected version, impact, and reproducible steps. Do not include production secrets or personal data.
 
 ## Security Model
 
 - **Service-scoped API keys:** every consumer has a separate random `cg_live_` credential. The full key is returned only on creation or rotation; MongoDB stores only its SHA-256 digest.
-- **Administrative credential:** `CODEGEN_ADMIN_TOKEN` is separate from service keys and is required for `/admin/*` and `/metrics`.
+- **Administrative credential:** `HEDWIG_ADMIN_TOKEN` is separate from service keys and is required for `/admin/*` and `/metrics`.
 - **Server-derived service identity:** consumers cannot select `service` in code request bodies. The server maps the presented key to an active service and scopes every code operation by `(service, owner)`.
 - **Revocation and rotation:** revocation immediately disables the current key. Rotation replaces the digest and invalidates the previous key.
 - **Atomic validation:** a successful validation consumes a code once. Failed attempts are updated atomically; cleanup is tied to the code generation so a replacement cannot be deleted by an older validation.
 - **Cryptographic generation:** codes and service keys use `crypto/rand`.
-- **MongoDB protection:** Compose enables authentication and mandatory TLS, does not publish the MongoDB port, and gives the API a `readWrite` user restricted to `codegen-codes`.
+- **MongoDB protection:** Compose enables authentication and mandatory TLS, does not publish the MongoDB port, and gives the API a `readWrite` user restricted to `hedwig`.
 - **Input validation:** strict JSON decoding rejects unknown fields; configured body, owner, digits, and expiration limits are enforced.
 - **Expiration:** validation checks `expires_at`; a TTL index provides asynchronous cleanup.
 - **Observability:** JSON logs and Prometheus metrics avoid logging API keys or request bodies.
@@ -29,7 +29,7 @@ Include the affected version, impact, and reproducible steps. Do not include pro
 ## Deployment Recommendations
 
 1. Keep the HTTP API behind a trusted reverse proxy or private network and use HTTPS for consumer traffic.
-2. Generate independent high-entropy values for `CODEGEN_ADMIN_TOKEN`, MongoDB root credentials, and the application MongoDB user.
+2. Generate independent high-entropy values for `HEDWIG_ADMIN_TOKEN`, MongoDB root credentials, and the application MongoDB user.
 3. Store consumer API keys in a secret manager. Never commit `.env` or paste keys into logs or tickets.
 4. Rotate keys after suspected exposure. Create a replacement credential and update the consumer promptly.
 5. Restrict administrative access to operators. Service keys must never be used for `/admin/*` or `/metrics`.
@@ -39,4 +39,4 @@ Include the affected version, impact, and reproducible steps. Do not include pro
 
 ## Responsibility Boundaries
 
-Codegen manages temporary numeric codes and service-consumer credentials. It does not manage end-user accounts, passwords, sessions, email/SMS delivery, or application authorization policy. Each consumer must map its `owner` values to its own trusted users/resources and protect its service API key.
+Hedwig manages temporary numeric codes and service-consumer credentials. It does not manage end-user accounts, passwords, sessions, email/SMS delivery, or application authorization policy. Each consumer must map its `owner` values to its own trusted users/resources and protect its service API key.

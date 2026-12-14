@@ -1,6 +1,6 @@
 # Hedwig Kickstart
 
-Get Hedwig running locally in a few minutes with MongoDB, the Web Console, and optional WhatsApp simulation (`fakegraph`).
+Get Hedwig running locally in a few minutes with MongoDB, the Web Console, and optional WhatsApp simulation (`fakegraph` + `fakeevolution`).
 
 ## 1. Prepare `.env`
 
@@ -33,7 +33,7 @@ Local stack without MongoDB TLS (faster for local dev):
 docker compose -f docker-compose.yml -f docker-compose.notls.yml up -d --build
 ```
 
-Local stack with `fakegraph` (WhatsApp simulator, no Meta account required):
+Local stack with `fakegraph` + `fakeevolution` (WhatsApp simulators, no Meta or Evolution account required):
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.notls.yml -f docker-compose.dev.yml up -d --build
@@ -42,7 +42,7 @@ docker compose -f docker-compose.yml -f docker-compose.notls.yml -f docker-compo
 Check health:
 
 ```bash
-curl http://localhost:3060/codegen
+curl http://localhost:3060/hedwig
 ```
 
 ## 3. Open the Web Console
@@ -61,19 +61,25 @@ curl -s -X POST http://localhost:3060/admin/services \
   -d '{"service":"alpha","description":"My App"}'
 ```
 
-## 4. Create, validate, and delete a code
+## 4. Create, send, and validate a code
 
 ```bash
 export API_KEY="cg_live_..."
 
 # Create a 6-digit code for user-1
-curl -s -X POST http://localhost:3060/codegen \
+curl -s -X POST http://localhost:3060/hedwig \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"owner":"user-1","digits":6}'
 
+# Or generate and send directly over WhatsApp (when provider + defaults are configured)
+curl -s -X POST http://localhost:3060/hedwig/send/whatsapp \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"owner":"user-1","to":"+5511999990001"}'
+
 # Validate and consume the code
-curl -s -X POST http://localhost:3060/codegen/validate \
+curl -s -X POST http://localhost:3060/hedwig/validate \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"owner":"user-1","code":"123456"}'
@@ -83,4 +89,4 @@ curl -s -X POST http://localhost:3060/codegen/validate \
 
 - Import `bruno/` into Bruno and select the `local` environment to test all endpoints.
 - Read [Web Console](console.md) for console pages and security details.
-- Read [Email delivery](email-delivery.md) or [WhatsApp delivery](whatsapp-delivery.md) to configure channel templates.
+- Read [Email delivery](email-delivery.md) or [WhatsApp delivery](whatsapp-delivery.md) to configure providers and templates.

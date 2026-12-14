@@ -1,19 +1,33 @@
 # WhatsApp Delivery
 
-Hedwig sends numeric verification codes over WhatsApp using Meta's official **WhatsApp Business Platform (Cloud API)** (`v27.0` by default). It uses **copy-code authentication templates** only—no one-tap/zero-tap Android handshakes, no third-party aggregators, and no unofficial libraries.
+Hedwig sends numeric verification codes over WhatsApp behind a single `whatsapp` channel supporting two providers:
+
+- **`meta`**: Official **WhatsApp Business Platform (Cloud API)** (`v27.0` by default) using **copy-code authentication templates** only. Recommended for production.
+- **`evolution`**: Self-hosted **Evolution API v2** server (`POST /message/sendText/{instance}`) using the **per-instance API key** (`apikey` header). Suited for development, internal tools, and low-volume testing.
+
+> **Honest risk notice:** Evolution API instances connected via QR code use the unofficial WhatsApp Web protocol, which violates Meta's Terms of Service and can lead to number restriction or bans. Keep `evolution_max_per_minute` conservative (default `30`), use a dedicated number for testing, and switch to `meta` for production.
 
 ## How it works
 
-1. A consuming service calls `POST /codegen/send/whatsapp` with `owner`, `to` (E.164 phone number, e.g. `+5511999990001`), `digits` (`6`–`15`), `template`, and optional `locale` and `expiration_seconds`.
-2. Hedwig resolves the WhatsApp template entry for `(service, template, locale)` from disk (`HEDWIG_TEMPLATES_DIR/<service>.yaml`).
-3. Hedwig enforces expiration alignment (`expiration_seconds` must be at least `code_expiration_minutes * 60` when declared), checks per-owner cooldown and per-recipient hourly limits, generates and stores the code, creates a `pending` delivery record, and calls Meta's `POST /{api_version}/{phone_number_id}/messages` endpoint.
-4. On `200 OK`, Hedwig marks the delivery `accepted` and returns `delivery_id`, `sent: true`, `status: "accepted"`, and `expires_at` (never the code).
-5. The consuming service can poll `GET /codegen/deliveries/{delivery_id}` or rely on Meta webhooks (`POST /webhooks/whatsapp`) to track `sent`, `delivered`, `read`, `failed`, or `reported`.
-6. If Meta sends a `failed` status webhook or a `DID_NOT_REQUEST_CODE` button webhook, Hedwig deletes the stored code only if its generation still matches the delivery's generation.
+1. A consuming service calls `POST /hedwig/send/whatsapp` with `owner` and `to` (E.164 phone number, e.g. `+5511999990001`). Optional fields: `digits` (`6`–`15`, defaults to `limits.min_digits`), `template` (defaults to `"default"`), `locale` (defaults to service `default_locale` or `HEDWIG_DEFAULT_LOCALE`), and `expiration_seconds`.
+2. Hedwig resolves the provider (`meta` or `evolution`) from the template entry in `HEDWIG_TEMPLATES_DIR/<service>.yaml` or installation defaults when `HEDWIG_WHATSAPP_ALLOW_DEFAULTS=true`.
+3. Hedwig checks cooldown (`send_cooldown_seconds`), per-recipient hourly cap (`send_max_per_recipient_per_hour`), and (for Evolution) the global per-minute cap (`evolution_max_per_minute`) plus cached connection health.
+4. Hedwig generates and stores the single-use code, creates a `pending` delivery record, and dispatches the message through the selected provider.
+5. On success, Hedwig marks the delivery `accepted` and returns `delivery_id`, `provider` (`"meta"` or `"evolution"`), `sent: true`, `status: "accepted"`, and `expires_at` (never the code).
+6. The consuming service can poll `GET /hedwig/deliveries/{delivery_id}` or receive provider webhooks (`POST /webhooks/whatsapp` for Meta, `POST /webhooks/evolution` for Evolution) to track `sent`, `delivered`, `read`, `failed`, or `reported`.
+7. If a `failed` status webhook or Meta `DID_NOT_REQUEST_CODE` button webhook arrives, Hedwig invalidates the stored code only if its generation still matches the delivery's generation.
 
 ## Configuration
 
-Hedwig uses a single WhatsApp Business sender per installation.
+### Provider selection & installation defaults
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `HEDWIG_WHATSAPP_PROVIDER` | auto | `meta` or `evolution`. Required if both providers are configured simultaneously |
+| `HEDWIG_WHATSAPP_ALLOW_DEFAULTS` | `true` | Allows minimal `{owner, to}` requests without per-service YAML files |
+| `HEDWIG_DEFAULT_LOCALE` | `en` | Fallback locale (`en` or `pt-BR` built-in messages for Evolution) |
+
+### Meta Cloud API
 
 | Variable | Required for sending | Required for webhooks | Default | Notes |
 | --- | --- | --- | --- | --- |
@@ -23,14 +37,32 @@ Hedwig uses a single WhatsApp Business sender per installation.
 | `HEDWIG_WHATSAPP_APP_SECRET` | No | Yes | unset | Meta App Secret used to verify `X-Hub-Signature-256` |
 | `HEDWIG_WHATSAPP_WEBHOOK_VERIFY_TOKEN` | No | Yes | unset | Secret token matched against `hub.verify_token` |
 | `HEDWIG_WHATSAPP_API_VERSION` | No | No | `v27.0` | Graph API version |
-| `HEDWIG_WHATSAPP_TIMEOUT_SECONDS` | No | No | `8` | Maximum `8` seconds to fit inside the HTTP server's 10-second `WriteTimeout` |
+| `HEDWIG_WHATSAPP_TIMEOUT_SECONDS` | No | No | `5` | `1`–`8` seconds (fits inside HTTP `WriteTimeout`) |
 | `HEDWIG_WHATSAPP_API_BASE_URL` | No | No | `https://graph.facebook.com` | Override for local `fakegraph` testing |
+| `HEDWIG_WHATSAPP_META_DEFAULT_TEMPLATE` | No | No | unset | Meta template name used for minimal `{owner, to}` requests |
+| `HEDWIG_WHATSAPP_META_DEFAULT_LANGUAGE` | No | No | `en_US` | Meta language code for `HEDWIG_WHATSAPP_META_DEFAULT_TEMPLATE` |
+| `HEDWIG_WHATSAPP_META_DEFAULT_CODE_EXPIRATION_MINUTES` | No | No | unset | Optional expiration floor for the default Meta template |
 
-Sending and webhooks are configured independently: if sending variables are unset, `POST /codegen/send/whatsapp` returns `503`; if webhook variables are unset, `/webhooks/whatsapp` returns `404`.
+Sending and webhooks are configured independently: if no provider is configured, `POST /hedwig/send/whatsapp` returns `503`; if Meta webhook variables are unset, `/webhooks/whatsapp` returns `404`.
+
+### Evolution API v2
+
+| Variable | Required for sending | Required for webhooks | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `HEDWIG_EVOLUTION_URL` | Yes | No | unset | Base URL of your Evolution API v2 server (`https://`, or `http://` for loopback/private/container hostnames) |
+| `HEDWIG_EVOLUTION_API_KEY` | Yes | No | unset | **Per-instance** API key (`apikey` header) — never use the global admin key |
+| `HEDWIG_EVOLUTION_INSTANCE` | Yes | No | unset | Evolution instance name (`^[A-Za-z0-9_.-]{1,100}$`) |
+| `HEDWIG_EVOLUTION_WEBHOOK_SECRET` | No | Yes | unset | Enables `POST /webhooks/evolution` via `X-Hedwig-Webhook-Secret` header |
+| `HEDWIG_EVOLUTION_TIMEOUT_SECONDS` | No | No | `5` | `1`–`8` seconds |
+| `HEDWIG_EVOLUTION_DELAY_MS` | No | No | `0` | Optional typing/delivery delay sent to Evolution API |
+
+Hedwig polls Evolution's `GET /instance/connectionState/{instance}` in the background and also tracks `CONNECTION_UPDATE` webhooks; when the connection is known to be down, `POST /hedwig/send/whatsapp` fails fast with `503` + `Retry-After` without burning the caller's cooldown.
+
+*Webhook setup note:* Different Evolution API v2.x releases expect either `{enabled, url, events, headers}` or `{webhook: {enabled, url, events, headers}}` on `POST /webhook/set/{instance}`. Include `X-Hedwig-Webhook-Secret: $HEDWIG_EVOLUTION_WEBHOOK_SECRET` in `headers` and subscribe to `MESSAGES_UPDATE` and `CONNECTION_UPDATE`.
 
 ## Template catalog
 
-Add a `whatsapp` block under any template in `<service>.yaml`:
+Add a `whatsapp` block under any template in `<service>.yaml` (`provider` defaults to the installation default if omitted):
 
 ```yaml
 service: gavion
@@ -39,6 +71,7 @@ default_locale: pt-BR
 templates:
   login:
     whatsapp:
+      provider: meta
       pt-BR:
         template_name: gavion_login_code
         language: pt_BR
@@ -49,46 +82,35 @@ templates:
         code_expiration_minutes: 5
 ```
 
-- `template_name`: Meta-approved template name (`[a-z0-9_]{1,512}`).
-- `language`: Meta template language code (e.g. `en_US`, `pt_BR`).
-- `code_expiration_minutes` (optional): `1` to `90`. When set, Hedwig rejects requests whose `expiration_seconds` is shorter than `code_expiration_minutes * 60` with `400`.
+For `provider: evolution`, `template_name` and `language` are optional; Hedwig composes plain-text verification messages (`en` / `pt-BR`) with the code and expiration.
 
 ### Meta template requirements
 
 - Category must be `AUTHENTICATION` with an `OTP` button of `otp_type: COPY_CODE`.
 - Authentication codes on WhatsApp are limited to **15 characters** (`digits` up to `15`).
-- Meta's Cloud API delivers authentication templates only to the user's **primary device** (linked devices security is enabled by default).
-- You can configure `message_send_ttl_seconds` (`30`–`900` seconds, or `-1` for 30 days) on the template in Meta to drop stale messages before delivery.
+- Meta's Cloud API delivers authentication templates only to the user's **primary device**.
 
 ## Error handling & ambiguity
 
-- **Recipient unreachable (`422`)**: Meta error codes such as `131026`, `131021`, `131030`, `131047`, `131062` (BSUID rejected). Code and cooldown are rolled back.
-- **Provider throttled (`503` + `Retry-After`)**: Meta rate-limit codes (`130429`, `131048`, `131056`, etc.). Code and cooldown are rolled back.
-- **Transient / rejected (`502`)**: Other Meta failures or timeouts.
-  - **Timeout note**: If the Graph API request times out after Hedwig's HTTP client deadline, Meta may still have accepted the message; Hedwig rolls back its stored code and cooldown so the caller can safely request a fresh code.
+- **Recipient unreachable (`422`)**: Meta error codes (`131026`, `131021`, `131030`, `131047`, `131062`) or Evolution non-WhatsApp number errors. Code and cooldown are rolled back.
+- **Connection down / throttled (`503` + `Retry-After`)**: Evolution connection down (`ConnectionDown`), Evolution per-minute ceiling (`evolution_max_per_minute`), or Meta rate-limit codes (`130429`, `131048`, `131056`). Code and cooldown are rolled back.
+- **Transient / rejected (`502`)**: Other provider failures or timeouts. Hedwig rolls back its stored code and cooldown so the caller can safely retry.
 
-## Validating templates (`check --online`)
-
-Validate local YAML files offline:
+## Validating & testing (`check`, `test-send`, and local simulators)
 
 ```bash
-docker compose run --rm --no-deps hedwig-api ./hedwig check
+# Offline config & template validation
+./hedwig check
+
+# Online verification (Meta approved templates + Evolution connectionState)
+./hedwig check --online
+
+# Send a test code (000000) without needing MongoDB
+./hedwig test-send --to +5511999990001
 ```
 
-Verify every referenced WhatsApp template against Meta's Graph API (`GET /{WABA_ID}/message_templates`):
-
-```bash
-docker compose run --rm --no-deps hedwig-api ./hedwig check --online
-```
-
-`--online` checks that each template exists, is `APPROVED`, has `AUTHENTICATION` category, uses a `COPY_CODE` OTP button, and warns if `message_send_ttl_seconds` exceeds `code_expiration_minutes * 60`.
-
-## Local testing with `fakegraph`
-
-`docker-compose.dev.yml` starts a stdlib-only Meta Graph API fake (`src/tools/fakegraph`) that validates copy-code payloads, records sent messages (`GET /_fake/messages`), and dispatches signed webhooks to `hedwig-api`:
+For local end-to-end testing without external Meta or Evolution accounts, `docker-compose.dev.yml` starts both `fakegraph` (`src/tools/fakegraph`, port `8088`) and `fakeevolution` (`src/tools/fakeevolution`, port `8089`):
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 ```
-
-Use `X-Hedwig-Fake-Scenario` on `POST /codegen/send/whatsapp` (or `POST http://127.0.0.1:8088/_fake/scenario`) to simulate `recipient_error`, `throttled`, `transient`, `timeout`, `webhook_failed`, `webhook_reported`, or `webhook_out_of_order`.

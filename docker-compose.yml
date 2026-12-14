@@ -1,4 +1,4 @@
-name: codegen-api
+name: hedwig-api
 
 services:
   mongo-tls-init:
@@ -28,8 +28,8 @@ services:
             --tlsAllowConnectionsWithoutCertificates;
         fi
     environment:
-      CODEGEN_MONGO_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME in .env}
-      CODEGEN_MONGO_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}
+      HEDWIG_MONGO_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME in .env}
+      HEDWIG_MONGO_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}
       HEDWIG_MONGO_TLS: ${HEDWIG_MONGO_TLS:-true}
     volumes:
       - mongodb_data:/data/db
@@ -44,14 +44,14 @@ services:
         - >-
           if [ "$${HEDWIG_MONGO_TLS:-true}" = "false" ]; then
             mongosh --quiet --host localhost:27017
-              --username "$${CODEGEN_MONGO_ROOT_USERNAME}"
-              --password "$${CODEGEN_MONGO_ROOT_PASSWORD}"
+              --username "$${HEDWIG_MONGO_ROOT_USERNAME}"
+              --password "$${HEDWIG_MONGO_ROOT_PASSWORD}"
               --authenticationDatabase admin --eval "db.adminCommand('ping').ok";
           else
             mongosh --quiet --tls --tlsCAFile /run/mongodb-ca/ca.pem
               --host localhost:27017
-              --username "$${CODEGEN_MONGO_ROOT_USERNAME}"
-              --password "$${CODEGEN_MONGO_ROOT_PASSWORD}"
+              --username "$${HEDWIG_MONGO_ROOT_USERNAME}"
+              --password "$${HEDWIG_MONGO_ROOT_PASSWORD}"
               --authenticationDatabase admin --eval "db.adminCommand('ping').ok";
           fi
       interval: 5s
@@ -65,8 +65,8 @@ services:
     environment:
       MONGO_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME in .env}
       MONGO_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}
-      CODEGEN_MONGO_USER: ${HEDWIG_MONGO_USER:-${CODEGEN_MONGO_USER:?Set HEDWIG_MONGO_USER in .env}}
-      CODEGEN_MONGO_PASSWORD: ${HEDWIG_MONGO_PASSWORD:-${CODEGEN_MONGO_PASSWORD:?Set HEDWIG_MONGO_PASSWORD in .env}}
+      HEDWIG_MONGO_USER: ${HEDWIG_MONGO_USER:?Set HEDWIG_MONGO_USER in .env}
+      HEDWIG_MONGO_PASSWORD: ${HEDWIG_MONGO_PASSWORD:?Set HEDWIG_MONGO_PASSWORD in .env}
       MONGO_TLS: ${HEDWIG_MONGO_TLS:-true}
     volumes:
       - mongo_tls_ca:/certs:ro
@@ -84,9 +84,9 @@ services:
     ports:
       - "127.0.0.1:3060:3060"
     environment:
-      HEDWIG_ADDR: "${HEDWIG_ADDR:-${CODEGEN_ADDR:-:3060}}"
-      HEDWIG_ADMIN_TOKEN: ${HEDWIG_ADMIN_TOKEN:-${CODEGEN_ADMIN_TOKEN:?Set HEDWIG_ADMIN_TOKEN in .env}}
-      MONGODB_URI: "${MONGODB_URI:-mongodb://${HEDWIG_MONGO_USER:-${CODEGEN_MONGO_USER:?Set HEDWIG_MONGO_USER in .env}}:${HEDWIG_MONGO_PASSWORD:-${CODEGEN_MONGO_PASSWORD:?Set HEDWIG_MONGO_PASSWORD in .env}}@mongodb:27017/codegen-codes?authSource=codegen-codes&tls=true&tlsCAFile=/run/mongodb-ca/ca.pem&serverSelectionTimeoutMS=5000}"
+      HEDWIG_ADDR: "${HEDWIG_ADDR:-:3060}"
+      HEDWIG_ADMIN_TOKEN: ${HEDWIG_ADMIN_TOKEN:?Set HEDWIG_ADMIN_TOKEN in .env}
+      MONGODB_URI: "${MONGODB_URI:-mongodb://${HEDWIG_MONGO_USER:?Set HEDWIG_MONGO_USER in .env}:${HEDWIG_MONGO_PASSWORD:?Set HEDWIG_MONGO_PASSWORD in .env}@mongodb:27017/hedwig?authSource=hedwig&tls=true&tlsCAFile=/run/mongodb-ca/ca.pem&serverSelectionTimeoutMS=5000}"
       HEDWIG_WHATSAPP_ACCESS_TOKEN: "${HEDWIG_WHATSAPP_ACCESS_TOKEN:-}"
       HEDWIG_WHATSAPP_PHONE_NUMBER_ID: "${HEDWIG_WHATSAPP_PHONE_NUMBER_ID:-}"
       HEDWIG_WHATSAPP_WABA_ID: "${HEDWIG_WHATSAPP_WABA_ID:-}"
@@ -96,11 +96,11 @@ services:
       HEDWIG_CONSOLE_USERNAME: "${HEDWIG_CONSOLE_USERNAME:-}"
       HEDWIG_CONSOLE_PASSWORD: "${HEDWIG_CONSOLE_PASSWORD:-}"
     volumes:
-      - codegen_config:/home/appuser/.config
+      - hedwig_config:/home/appuser/.config
       - ./templates:/etc/hedwig/templates:ro
       - mongo_tls_ca:/run/mongodb-ca:ro
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3060/codegen"]
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3060/hedwig"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -126,6 +126,6 @@ services:
 
 volumes:
   mongodb_data:
-  codegen_config:
+  hedwig_config:
   mongo_tls_ca:
   mongo_tls_server:

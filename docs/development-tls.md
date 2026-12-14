@@ -14,7 +14,7 @@ The script creates a local development certificate authority (CA) and a MongoDB 
 The server certificate includes these subject alternative names (SANs):
 
 - `DNS:mongodb`
-- `DNS:codegen-mongodb`
+- `DNS:hedwig-mongodb`
 - `DNS:localhost`
 - `IP:127.0.0.1`
 
@@ -39,7 +39,7 @@ docker compose run --rm --no-deps mongo-tls-init
 To explicitly renew the pair, stop services that use MongoDB, run the init service with `MONGO_TLS_FORCE_RENEW=1`, and start the stack again:
 
 ```bash
-docker compose stop codegen-api mongo-bootstrap mongodb
+docker compose stop hedwig-api mongo-bootstrap mongodb
 docker compose run --rm --no-deps -e MONGO_TLS_FORCE_RENEW=1 mongo-tls-init
 docker compose up -d
 ```

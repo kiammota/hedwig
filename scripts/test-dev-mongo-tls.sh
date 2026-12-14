@@ -4,7 +4,7 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 GENERATOR="$SCRIPT_DIR/generate-dev-mongo-tls.sh"
-TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/codegen-mongo-tls-test.XXXXXX")
+TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/hedwig-mongo-tls-test.XXXXXX")
 CA_DIR="$TEST_DIR/ca"
 SERVER_DIR="$TEST_DIR/server"
 
@@ -33,7 +33,7 @@ printf '%s\n' "PASS: CA and server certificate were generated."
 
 openssl verify -CAfile "$CA_DIR/ca.pem" "$SERVER_DIR/server.pem" >/dev/null
 openssl x509 -in "$SERVER_DIR/server.pem" -noout -checkhost mongodb >/dev/null
-openssl x509 -in "$SERVER_DIR/server.pem" -noout -checkhost codegen-mongodb >/dev/null
+openssl x509 -in "$SERVER_DIR/server.pem" -noout -checkhost hedwig-mongodb >/dev/null
 openssl x509 -in "$SERVER_DIR/server.pem" -noout -checkhost localhost >/dev/null
 openssl x509 -in "$SERVER_DIR/server.pem" -noout -checkip 127.0.0.1 >/dev/null
 printf '%s\n' "PASS: certificate chain and required SAN entries are valid."

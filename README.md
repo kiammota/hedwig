@@ -10,11 +10,11 @@ Self-hosted service for generating, storing, delivering (email & WhatsApp), and 
 
 ## Overview
 
-Many applications need a short code to confirm an email address, a phone number, a device, or a sensitive action. Hedwig (formerly `codegen-api`) centralizes code generation, single-use validation, and channel delivery in one service.
+Many applications need a short code to confirm an email address, a phone number, a device, or a sensitive action. Hedwig centralizes code generation, single-use validation, and channel delivery in one service.
 
 - Multiple applications share one installation without sharing codes or credentials.
 - Codes are single-use, expire automatically, and limit failed validation attempts.
-- Optional **Email (SMTP)** and **WhatsApp (Meta Cloud API)** delivery endpoints generate and send codes without returning the code to the caller.
+- Optional **Email (SMTP)** and **WhatsApp (Meta Cloud API & Evolution API v2)** delivery endpoints generate and send codes without returning the code to the caller.
 - API keys (`cg_live_...`) are stored only as SHA-256 hashes.
 - MongoDB runs with authentication and mandatory TLS in the bundled stack.
 - Prometheus metrics and structured JSON logs (with automatic redaction of codes, keys, and masked recipients).
@@ -31,7 +31,7 @@ while grep -q 'replace-with-' .env; do
 done
 chmod 600 .env
 docker compose up -d --build
-curl http://localhost:3060/codegen
+curl http://localhost:3060/hedwig
 ```
 
 Load `.env` into your shell and create a service:
@@ -44,22 +44,20 @@ export SERVICE_API_KEY=$(curl -s -X POST http://localhost:3060/admin/services \
   -d '{"service":"gavion","description":"Identity API"}' | jq -r .api_key)
 ```
 
-> **Note on Compose project name**: `docker-compose.yml` sets `name: codegen-api` at the top level so that renaming your local directory to `hedwig` will not orphan the existing MongoDB volume (`mongodb_data`).
-
 ## API reference
 
 All responses are JSON (except `GET /webhooks/whatsapp` challenge and `GET /metrics`). Unknown request fields are rejected. See [`docs/openapi.yaml`](docs/openapi.yaml) for full schemas.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| `GET` | `/codegen` | None | Health check |
-| `POST` | `/codegen/raw` | API key | Generate a code without storing it |
-| `POST` | `/codegen` | API key | Create or replace a stored code |
-| `POST` | `/codegen/send/email` | API key | Generate and send a code over SMTP |
-| `POST` | `/codegen/send/whatsapp` | API key | Generate and send a code over WhatsApp (`meta` or `evolution`); `{owner, to}` is enough |
-| `GET` | `/codegen/deliveries/{delivery_id}` | API key | Check delivery status |
-| `POST` | `/codegen/validate` | API key | Validate and consume a code |
-| `DELETE` | `/codegen/{owner}` | API key | Delete a code |
+| `GET` | `/hedwig` | None | Health check |
+| `POST` | `/hedwig/raw` | API key | Generate a code without storing it |
+| `POST` | `/hedwig` | API key | Create or replace a stored code |
+| `POST` | `/hedwig/send/email` | API key | Generate and send a code over SMTP |
+| `POST` | `/hedwig/send/whatsapp` | API key | Generate and send a code over WhatsApp (`meta` or `evolution`); `{owner, to}` is enough |
+| `GET` | `/hedwig/deliveries/{delivery_id}` | API key | Check delivery status |
+| `POST` | `/hedwig/validate` | API key | Validate and consume a code |
+| `DELETE` | `/hedwig/{owner}` | API key | Delete a code |
 | `GET`, `POST` | `/webhooks/whatsapp` | Meta HMAC | Verify webhook / receive Meta delivery events |
 | `POST` | `/webhooks/evolution` | Secret header | Receive Evolution API v2 `messages.update` and `connection.update` webhooks |
 | `GET`, `POST` | `/admin/services` | Admin | List or create services |
@@ -68,6 +66,7 @@ All responses are JSON (except `GET /webhooks/whatsapp` challenge and `GET /metr
 | `GET` | `/metrics` | Admin | Prometheus metrics |
 | `GET` | `/` | None | Embedded Web Console SPA |
 | `POST` | `/console/api/login`, `/console/api/logout` | Console | Operator session login & logout |
+| `GET` | `/console/api/session` | None / Console | Check current operator session status |
 | `GET` | `/console/api/overview`, `/console/api/settings` | Console | Installation overview & diagnostics |
 | `GET`, `POST` | `/console/api/templates`, `/console/api/templates/validate` | Console | Template catalog & YAML dry-run validator |
 | `GET` | `/console/api/deliveries`, `/console/api/deliveries/{delivery_id}` | Console | Paginated delivery inspection |
@@ -75,8 +74,6 @@ All responses are JSON (except `GET /webhooks/whatsapp` challenge and `GET /metr
 ## Configuration
 
 ### Environment variables
-
-All `CODEGEN_*` variables remain supported as deprecated aliases (logging a startup warning naming the `HEDWIG_*` replacement).
 
 | Variable | Required | Purpose |
 |---|---|---|
@@ -94,7 +91,7 @@ See [Email delivery](docs/email-delivery.md) and [WhatsApp delivery](docs/whatsa
 
 Defaults follow `os.UserConfigDir()` (`~/.config` on Linux, `~/Library/Application Support` on macOS, `%AppData%` on Windows):
 
-- Config file: `<UserConfigDir>/hedwig/hedwig.toml` (read-only legacy fallback to `<UserConfigDir>/codegen.toml` if the new path does not exist).
+- Config file: `<UserConfigDir>/hedwig/hedwig.toml`.
 - Templates directory: `<UserConfigDir>/hedwig/templates/` (`/etc/hedwig/templates` in Docker).
 
 ### Limits (`hedwig.toml`)
@@ -116,8 +113,7 @@ evolution_max_per_minute = 30
 ### Observability & Metrics
 
 - Structured JSON logs (`slog`) to stdout.
-- `GET /metrics` exports Prometheus metrics using the `codegen_*` prefix (`codegen_http_requests_total`, `codegen_http_request_duration_seconds_*`, `codegen_deliveries_total`, `codegen_delivery_status_total`, `codegen_whatsapp_webhook_events_total`, `codegen_evolution_connection_up`) to preserve existing dashboards.
-- **Roadmap note**: Prometheus metric names will transition from `codegen_*` to `hedwig_*` in a future breaking release.
+- `GET /metrics` exports Prometheus metrics using the `hedwig_*` prefix (`hedwig_http_requests_total`, `hedwig_http_request_duration_seconds_*`, `hedwig_deliveries_total`, `hedwig_delivery_status_total`, `hedwig_whatsapp_webhook_events_total`, `hedwig_evolution_connection_up`).
 
 ## Local development & testing
 
@@ -129,6 +125,8 @@ go build -o hedwig .
 ./hedwig check
 go test -race ./...
 ```
+
+On Windows without CGO/`gcc`, run `go test -count=1 ./...` (`-race` requires `CGO_ENABLED=1`).
 
 Integration tests run against MongoDB when `HEDWIG_TEST_MONGODB_URI` is set. Live Meta Graph API tests run only with `-tags=live` and `HEDWIG_TEST_WHATSAPP_LIVE=1`.
 
@@ -154,13 +152,13 @@ Hedwig supports two WhatsApp providers behind the single `whatsapp` channel:
 With `HEDWIG_WHATSAPP_ALLOW_DEFAULTS=true` (default), a service file is optional and a minimal request works out of the box:
 
 ```bash
-curl -X POST http://localhost:3060/codegen/send/whatsapp \
+curl -X POST http://localhost:3060/hedwig/send/whatsapp \
   -H "Authorization: Bearer $SERVICE_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"owner":"user-123","to":"+5511999990001"}'
 ```
 
-- **Evolution**: uses Hedwig's built-in verification message (`en` / `pt-BR`) and `HEDWIG_WHATSAPP_DEFAULT_LOCALE` (default `en`).
+- **Evolution**: uses Hedwig's built-in verification message (`en` / `pt-BR`) and `HEDWIG_DEFAULT_LOCALE` (default `en`).
 - **Meta**: set `HEDWIG_WHATSAPP_META_DEFAULT_TEMPLATE` and `HEDWIG_WHATSAPP_META_DEFAULT_LANGUAGE` (default `en_US`) to allow minimal requests without per-service YAML files.
 - **Upgrade / strict mode**: set `HEDWIG_WHATSAPP_PROVIDER=meta` and `HEDWIG_WHATSAPP_ALLOW_DEFAULTS=false` to require explicit per-service templates.
 
@@ -199,7 +197,7 @@ Console authentication is **disabled by default** until both environment variabl
 
 - **Dashboard**: API/MongoDB health, active services, template counts, delivery status breakdown, and recent failures/reports.
 - **Services**: List registered services, create new services (one-time `cg_live_...` key reveal), rotate keys, revoke services, and inspect configured channels.
-- **WhatsApp**: Cloud API configuration status (`phone_number_id`, `waba_id`, webhook status, Graph API version) and recent WhatsApp deliveries.
+- **WhatsApp**: Provider configuration status (Meta Cloud API `phone_number_id`, `waba_id`, Graph API version, webhook status; Evolution API v2 connection health, rate ceiling, and risk notice) and recent WhatsApp deliveries.
 - **Templates**: Read-only catalog inspection across services/locales and a dry-run YAML validator (`POST /console/api/templates/validate`).
 - **Deliveries**: Paginated, filterable delivery history (`service`, `channel`, `status`, `delivery_id`) with sanitized detail inspection.
 - **Settings**: Non-secret installation diagnostics, resolved paths, operational limits, and console-mutable vs. environment-managed configuration scope.
@@ -247,7 +245,7 @@ Console authentication is **disabled by default** until both environment variabl
 ├── deploy/nginx/                        Optional TLS and rate-limiting proxy
 ├── .github/workflows/                   CI pipeline
 ├── docker-compose.yml                   MongoDB, hedwig-api, and optional edge proxy
-├── docker-compose.dev.yml               Local fakegraph overlay
+├── docker-compose.dev.yml               Local fakegraph + fakeevolution overlay
 ├── Dockerfile
 └── .env.example
 ```

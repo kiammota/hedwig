@@ -4,20 +4,20 @@ Hedwig sends plain-text verification codes through an operator-configured SMTP s
 
 ## How it works
 
-1. A consuming service calls `POST /codegen/send/email` with `owner`, `to`, `digits`, `template`, optional `locale`, and `variables`.
+1. A consuming service calls `POST /hedwig/send/email` with `owner`, `to`, `digits`, `template`, optional `locale`, and `variables`.
 2. Hedwig resolves the template for the authenticated `service` from disk (`HEDWIG_TEMPLATES_DIR/<service>.yaml`).
 3. Hedwig generates a numeric code, renders the subject and plain-text body, checks the per-owner cooldown and per-recipient hourly cap, stores the code, and sends the message over SMTP.
 4. On `200 OK`, Hedwig returns `sent: true` and `expires_at` without returning the code. `sent: true` means the SMTP server accepted the message for delivery, not that it reached the recipient's inbox.
 5. If SMTP delivery fails (`502 Bad Gateway`), Hedwig deletes the stored code (only if its generation still matches) and releases the owner cooldown so the caller can retry.
-6. The end user submits the code to the consuming service, which verifies it via `POST /codegen/validate`.
+6. The end user submits the code to the consuming service, which verifies it via `POST /hedwig/validate`.
 
 ## SMTP provider configuration
 
-SMTP settings are configured via environment variables (in `.env` for Docker Compose), never in `hedwig.toml`. (Deprecated `CODEGEN_SMTP_*` aliases still work with a startup warning.)
+SMTP settings are configured via environment variables (in `.env` for Docker Compose), never in `hedwig.toml`. (Deprecated `HEDWIG_SMTP_*` aliases still work with a startup warning.)
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `HEDWIG_SMTP_HOST` | unset | Required to enable email delivery. If unset, `POST /codegen/send/email` returns `503`. |
+| `HEDWIG_SMTP_HOST` | unset | Required to enable email delivery. If unset, `POST /hedwig/send/email` returns `503`. |
 | `HEDWIG_SMTP_PORT` | `587` | Standard ports: `587` (`starttls`), `465` (`tls`), `25` or `1025` (`none`). |
 | `HEDWIG_SMTP_SECURITY` | `starttls` | `starttls` (explicit TLS), `tls` (implicit TLS/SMTPS), or `none` (unencrypted, local/trusted relay only). |
 | `HEDWIG_SMTP_USERNAME` | unset | Optional SMTP auth username. Must be paired with `HEDWIG_SMTP_PASSWORD` and cannot be used with `none`. |

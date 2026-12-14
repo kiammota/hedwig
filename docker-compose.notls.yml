@@ -9,4 +9,4 @@ services:
 
   hedwig-api:
     environment:
-      MONGODB_URI: "mongodb://${HEDWIG_MONGO_USER:-${CODEGEN_MONGO_USER:?Set HEDWIG_MONGO_USER in .env}}:${HEDWIG_MONGO_PASSWORD:-${CODEGEN_MONGO_PASSWORD:?Set HEDWIG_MONGO_PASSWORD in .env}}@mongodb:27017/codegen-codes?authSource=codegen-codes&serverSelectionTimeoutMS=5000"
+      MONGODB_URI: "mongodb://${HEDWIG_MONGO_USER:?Set HEDWIG_MONGO_USER in .env}:${HEDWIG_MONGO_PASSWORD:?Set HEDWIG_MONGO_PASSWORD in .env}@mongodb:27017/hedwig?authSource=hedwig&serverSelectionTimeoutMS=5000"

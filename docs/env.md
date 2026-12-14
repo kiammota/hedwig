@@ -6,7 +6,7 @@ Complete reference for all environment variables supported by Hedwig and `docker
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
-| `HEDWIG_ADMIN_TOKEN` | Yes | — | Administrative Bearer token (minimum 32 characters) used for `/admin/*`, `/metrics`, and direct Console API access. |
+| `HEDWIG_ADMIN_TOKEN` | Yes | — | Administrative Bearer token (minimum 32 characters) used for `/hedwig/admin/*`, `/hedwig/metrics`, and direct Console API access. |
 | `HEDWIG_ADDR` | No | `:3060` | Listen address and port for the HTTP server. |
 | `HEDWIG_BUILD_TYPE` | No | `release` | Build/runtime mode: `dev` exposes unauthenticated `GET /hedwig/swagger` (Swagger UI) and `GET /hedwig/swagger/openapi.yaml`; `release` disables those routes. |
 | `MONGODB_URI` | Yes (outside Compose) | Built by Compose | MongoDB connection string. In `docker-compose.yml`, it is automatically constructed from `HEDWIG_MONGO_USER`, `HEDWIG_MONGO_PASSWORD`, and `HEDWIG_MONGO_ENABLE_TLS` when unset. |
@@ -56,7 +56,7 @@ Complete reference for all environment variables supported by Hedwig and `docker
 | `HEDWIG_WHATSAPP_PHONE_NUMBER_ID` | No | — | Meta Cloud API sender phone number ID. |
 | `HEDWIG_WHATSAPP_WABA_ID` | No | — | WhatsApp Business Account (WABA) ID, used for Console diagnostics. |
 | `HEDWIG_WHATSAPP_APP_SECRET` | No | — | Meta App Secret used to verify webhook HMAC signatures (must be set together with `HEDWIG_WHATSAPP_VERIFY_TOKEN`). |
-| `HEDWIG_WHATSAPP_VERIFY_TOKEN` | No | — | Verification token for Meta `GET /webhooks/whatsapp` challenge requests. |
+| `HEDWIG_WHATSAPP_VERIFY_TOKEN` | No | — | Verification token for Meta `GET /hedwig/webhooks/whatsapp` challenge requests. |
 | `HEDWIG_WHATSAPP_API_VERSION` | No | `v27.0` | Meta Graph API version. |
 | `HEDWIG_WHATSAPP_API_BASE_URL` | No | `https://graph.facebook.com` | Base URL for Meta Graph API requests (must use `https` unless loopback for testing). |
 | `HEDWIG_WHATSAPP_TIMEOUT_SECONDS` | No | `5` | Meta Graph API request timeout in seconds (`1` to `8`). |
@@ -71,6 +71,6 @@ Complete reference for all environment variables supported by Hedwig and `docker
 | `HEDWIG_EVOLUTION_URL` | No | — | Base URL of the Evolution API instance (`https`, or `http` only for loopback, private IP, or single-label hostnames). Must be set together with `HEDWIG_EVOLUTION_API_KEY` and `HEDWIG_EVOLUTION_INSTANCE`. |
 | `HEDWIG_EVOLUTION_API_KEY` | No | — | Evolution API key (`apikey`). |
 | `HEDWIG_EVOLUTION_INSTANCE` | No | — | Evolution API instance name (`^[A-Za-z0-9_.-]{1,100}$`). |
-| `HEDWIG_EVOLUTION_WEBHOOK_SECRET` | No | — | Shared secret expected on incoming `POST /webhooks/evolution` requests. |
+| `HEDWIG_EVOLUTION_WEBHOOK_SECRET` | No | — | Shared secret expected on incoming `POST /hedwig/webhooks/evolution` requests. |
 | `HEDWIG_EVOLUTION_TIMEOUT_SECONDS` | No | `5` | Evolution API request timeout in seconds (`1` to `8`). |
 | `HEDWIG_EVOLUTION_DELAY_MS` | No | `0` | Optional delay in milliseconds sent to Evolution API before message dispatch (`>= 0`). |

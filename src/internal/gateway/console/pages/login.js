@@ -7,7 +7,7 @@ export function renderLoginPage(container, onSuccess) {
     <div class="login-wrap">
       <div class="card login-card">
         <div class="login-header">
-          <div class="brand-mark">${icons.owl()}</div>
+          <div class="brand-mark">${icons.hedwig()}</div>
           <div>
             <div class="brand-title">Hedwig Console</div>
             <div class="brand-sub">Operator sign in</div>

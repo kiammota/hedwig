@@ -130,3 +130,34 @@ export function renderEmpty(title, subtitle = "") {
     </div>
   `;
 }
+
+export function renderAdminTokenPrompt(container, { title, description, errorMessage = "", onSubmit }) {
+  container.innerHTML = `
+    <div class="card" style="max-width:520px;">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">${escapeHTML(title || "Admin Token Required")}</h2>
+          <div style="font-size:12.5px;color:var(--text-muted);margin-top:4px;">
+            ${escapeHTML(description || "Enter HEDWIG_ADMIN_TOKEN to unlock administrative controls for this session.")}
+          </div>
+        </div>
+      </div>
+      ${errorMessage ? `<div class="alert alert-danger" style="margin-bottom:12px;">${escapeHTML(errorMessage)}</div>` : ""}
+      <form id="admin-token-form">
+        <div class="form-group">
+          <label class="form-label" for="admin-token-input">Admin Token</label>
+          <input class="input mono" id="admin-token-input" type="password" autocomplete="off" placeholder="HEDWIG_ADMIN_TOKEN" required />
+        </div>
+        <button type="submit" class="btn btn-primary">Unlock Admin Access</button>
+      </form>
+    </div>
+  `;
+  container.querySelector("#admin-token-form")?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const val = container.querySelector("#admin-token-input")?.value?.trim() || "";
+    if (!val) return;
+    if (typeof onSubmit === "function") {
+      onSubmit(val);
+    }
+  });
+}

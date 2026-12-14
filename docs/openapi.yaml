@@ -182,7 +182,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: Código não encontrado nesse serviço }
         '503': { $ref: '#/components/responses/Unavailable' }
-  /webhooks/evolution:
+  /hedwig/webhooks/evolution:
     post:
       operationId: receiveEvolutionWebhook
       summary: Recebe atualizações de status (messages.update) e conexão (connection.update) da Evolution API v2
@@ -210,7 +210,7 @@ paths:
         '404': { description: Webhooks da Evolution não configurados }
         '413': { description: Payload maior que 2 MiB }
         '503': { $ref: '#/components/responses/Unavailable' }
-  /webhooks/whatsapp:
+  /hedwig/webhooks/whatsapp:
     get:
       operationId: verifyWhatsAppWebhook
       summary: Validação de assinatura do webhook da Meta (hub.challenge)
@@ -261,7 +261,7 @@ paths:
         '404': { description: Webhooks não configurados }
         '413': { description: Corpo excede 3 MiB }
         '503': { $ref: '#/components/responses/Unavailable' }
-  /admin/services:
+  /hedwig/admin/services:
     get:
       operationId: listServices
       summary: Lista os serviços cadastrados sem expor credenciais
@@ -301,7 +301,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { description: Nome de serviço já existe }
         '503': { $ref: '#/components/responses/Unavailable' }
-  /admin/services/{service}/rotate-key:
+  /hedwig/admin/services/{service}/rotate-key:
     post:
       operationId: rotateServiceKey
       summary: Rotaciona a API key do serviço e invalida a anterior
@@ -327,7 +327,7 @@ paths:
         '404': { description: Serviço não encontrado }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/Unavailable' }
-  /admin/services/{service}:
+  /hedwig/admin/services/{service}:
     delete:
       operationId: revokeService
       summary: Revoga a API key do serviço
@@ -344,7 +344,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: Serviço não encontrado }
         '503': { $ref: '#/components/responses/Unavailable' }
-  /console/api/login:
+  /hedwig/console/api/login:
     post:
       operationId: consoleLogin
       summary: Autentica um operador na Web Console e define cookie de sessão HttpOnly
@@ -369,7 +369,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/Unavailable' }
-  /console/api/logout:
+  /hedwig/console/api/logout:
     post:
       operationId: consoleLogout
       summary: Encerra a sessão da Web Console
@@ -379,7 +379,7 @@ paths:
       responses:
         '204': { description: Sessão encerrada }
         '403': { description: Header X-Requested-With ausente }
-  /console/api/session:
+  /hedwig/console/api/session:
     get:
       operationId: consoleSessionStatus
       summary: Verifica se a autenticação da Console está habilitada e se há sessão ativa
@@ -389,7 +389,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ConsoleSession' }
-  /console/api/overview:
+  /hedwig/console/api/overview:
     get:
       operationId: consoleOverview
       summary: Resumo operacional para o Dashboard da Web Console
@@ -403,7 +403,7 @@ paths:
             application/json:
               schema: { type: object }
         '401': { $ref: '#/components/responses/Unauthorized' }
-  /console/api/templates:
+  /hedwig/console/api/templates:
     get:
       operationId: consoleTemplates
       summary: Lista o catálogo de templates carregado (somente leitura)
@@ -417,7 +417,7 @@ paths:
             application/json:
               schema: { type: object }
         '401': { $ref: '#/components/responses/Unauthorized' }
-  /console/api/templates/validate:
+  /hedwig/console/api/templates/validate:
     post:
       operationId: consoleValidateTemplate
       summary: Valida um YAML de templates em modo dry-run
@@ -442,7 +442,7 @@ paths:
               schema: { type: object }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-  /console/api/deliveries:
+  /hedwig/console/api/deliveries:
     get:
       operationId: consoleListDeliveries
       summary: Lista entregas paginadas com filtros opcionais (sem expor segredos ou códigos)
@@ -469,7 +469,7 @@ paths:
             application/json:
               schema: { type: object }
         '401': { $ref: '#/components/responses/Unauthorized' }
-  /console/api/deliveries/{delivery_id}:
+  /hedwig/console/api/deliveries/{delivery_id}:
     get:
       operationId: consoleGetDelivery
       summary: Consulta detalhes sanitizados de uma entrega na Web Console
@@ -489,7 +489,7 @@ paths:
               schema: { $ref: '#/components/schemas/DeliveryRecord' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
-  /console/api/settings:
+  /hedwig/console/api/settings:
     get:
       operationId: consoleSettings
       summary: Diagnósticos não secretos da instalação, limites e provedores WhatsApp
@@ -503,7 +503,7 @@ paths:
             application/json:
               schema: { type: object }
         '401': { $ref: '#/components/responses/Unauthorized' }
-  /metrics:
+  /hedwig/metrics:
     get:
       operationId: metrics
       summary: Exporta métricas Prometheus

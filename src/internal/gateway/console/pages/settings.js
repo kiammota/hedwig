@@ -1,5 +1,6 @@
-import { api } from "../api.js";
-import { copyToClipboard, escapeHTML, renderError, renderLoading, statusBadge } from "../components.js";
+import { ApiError, api } from "../api.js";
+import { setAdminToken } from "../auth.js";
+import { copyToClipboard, escapeHTML, renderAdminTokenPrompt, renderError, renderLoading, statusBadge } from "../components.js";
 import { icons } from "../icons.js";
 
 export async function renderSettingsPage(container) {
@@ -9,6 +10,18 @@ export async function renderSettingsPage(container) {
   try {
     data = await api.settings();
   } catch (err) {
+    if (err instanceof ApiError && (err.status === 403 || err.status === 401)) {
+      renderAdminTokenPrompt(container, {
+        title: "Admin Token Required",
+        description: "Viewing installation paths, operational limits, and diagnostics requires HEDWIG_ADMIN_TOKEN.",
+        errorMessage: err.status === 401 ? err.message : "",
+        onSubmit: (tok) => {
+          setAdminToken(tok);
+          renderSettingsPage(container);
+        },
+      });
+      return;
+    }
     container.innerHTML = renderError(err.message || "Failed to load settings");
     return;
   }
@@ -125,7 +138,7 @@ export async function renderSettingsPage(container) {
           <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">Evolution API v2 (Dev / Internal)</div>
           <ul style="margin:0;padding-left:18px;color:var(--text-muted);font-size:13px;">
             <li>Set <span class="mono">HEDWIG_EVOLUTION_URL</span>, <span class="mono">HEDWIG_EVOLUTION_API_KEY</span> (instance key), and <span class="mono">HEDWIG_EVOLUTION_INSTANCE</span></li>
-            <li>Optional webhooks: <span class="mono">HEDWIG_EVOLUTION_WEBHOOK_SECRET</span> (<span class="mono">POST /webhooks/evolution</span>)</li>
+            <li>Optional webhooks: <span class="mono">HEDWIG_EVOLUTION_WEBHOOK_SECRET</span> (<span class="mono">POST /hedwig/webhooks/evolution</span>)</li>
             <li>Built-in verification message works without per-service template files</li>
           </ul>
         </div>

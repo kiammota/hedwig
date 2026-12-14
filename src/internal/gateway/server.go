@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	serviceContextKey     contextKey = "hedwig-service"
-	consoleUserContextKey contextKey = "hedwig-console-user"
+	serviceContextKey         contextKey = "hedwig-service"
+	consoleUserContextKey     contextKey = "hedwig-console-user"
+	adminAuthorizedContextKey contextKey = "hedwig-admin-authorized"
 )
 
 type contextKey string
@@ -192,26 +193,27 @@ func NewServer(store core.Store, limits core.Limits, adminToken string, opts ...
 	mux.HandleFunc("GET /hedwig/deliveries/{delivery_id}", s.getDelivery)
 	mux.HandleFunc("POST /hedwig/validate", s.validate)
 	mux.HandleFunc("DELETE /hedwig/{owner}", s.remove)
-	mux.HandleFunc("GET /metrics", s.metrics.ServeHTTP)
-	mux.HandleFunc("GET /admin/services", s.listServices)
-	mux.HandleFunc("POST /admin/services", s.createService)
-	mux.HandleFunc("POST /admin/services/{service}/rotate-key", s.rotateServiceKey)
-	mux.HandleFunc("DELETE /admin/services/{service}", s.revokeService)
-	mux.HandleFunc("GET /webhooks/whatsapp", s.whatsappWebhookVerify)
-	mux.HandleFunc("POST /webhooks/whatsapp", s.whatsappWebhookReceive)
-	mux.HandleFunc("POST /webhooks/evolution", s.evolutionWebhookReceive)
-	mux.HandleFunc("POST /console/api/login", s.consoleLogin)
-	mux.HandleFunc("POST /console/api/logout", s.consoleLogout)
-	mux.HandleFunc("GET /console/api/session", s.consoleSessionStatus)
-	mux.HandleFunc("GET /console/api/overview", s.consoleOverview)
-	mux.HandleFunc("GET /console/api/templates", s.consoleTemplates)
-	mux.HandleFunc("POST /console/api/templates/validate", s.consoleValidateTemplate)
-	mux.HandleFunc("GET /console/api/deliveries", s.consoleListDeliveries)
-	mux.HandleFunc("GET /console/api/deliveries/{delivery_id}", s.consoleGetDelivery)
-	mux.HandleFunc("GET /console/api/settings", s.consoleSettings)
+	mux.HandleFunc("GET /hedwig/metrics", s.metrics.ServeHTTP)
+	mux.HandleFunc("GET /hedwig/admin/services", s.listServices)
+	mux.HandleFunc("POST /hedwig/admin/services", s.createService)
+	mux.HandleFunc("POST /hedwig/admin/services/{service}/rotate-key", s.rotateServiceKey)
+	mux.HandleFunc("DELETE /hedwig/admin/services/{service}", s.revokeService)
+	mux.HandleFunc("GET /hedwig/webhooks/whatsapp", s.whatsappWebhookVerify)
+	mux.HandleFunc("POST /hedwig/webhooks/whatsapp", s.whatsappWebhookReceive)
+	mux.HandleFunc("POST /hedwig/webhooks/evolution", s.evolutionWebhookReceive)
+	mux.HandleFunc("POST /hedwig/console/api/login", s.consoleLogin)
+	mux.HandleFunc("POST /hedwig/console/api/logout", s.consoleLogout)
+	mux.HandleFunc("GET /hedwig/console/api/session", s.consoleSessionStatus)
+	mux.HandleFunc("GET /hedwig/console/api/overview", s.consoleOverview)
+	mux.HandleFunc("GET /hedwig/console/api/templates", s.consoleTemplates)
+	mux.HandleFunc("POST /hedwig/console/api/templates/validate", s.consoleValidateTemplate)
+	mux.HandleFunc("GET /hedwig/console/api/deliveries", s.consoleListDeliveries)
+	mux.HandleFunc("GET /hedwig/console/api/deliveries/{delivery_id}", s.consoleGetDelivery)
+	mux.HandleFunc("GET /hedwig/console/api/settings", s.consoleSettings)
 	staticHandler := newConsoleStaticHandler()
-	mux.Handle("GET /{$}", staticHandler)
-	mux.Handle("GET /assets/", staticHandler)
+	mux.Handle("GET /hedwig/console", staticHandler)
+	mux.Handle("GET /hedwig/console/", staticHandler)
+	mux.Handle("GET /hedwig/console/assets/", staticHandler)
 	if s.buildType == "dev" {
 		mux.HandleFunc("GET /hedwig/swagger", serveSwaggerUI)
 		mux.HandleFunc("GET /hedwig/swagger/", serveSwaggerUI)
@@ -237,15 +239,15 @@ func secureEqual(a, b string) bool {
 func (s *server) withAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Public health check, webhook endpoints, console static assets, and console login bypass bearer auth.
-		if (r.Method == http.MethodGet && (r.URL.Path == "/hedwig" || r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/assets/") ||
+		if (r.Method == http.MethodGet && (r.URL.Path == "/hedwig" || r.URL.Path == "/hedwig/console" || r.URL.Path == "/hedwig/console/" || strings.HasPrefix(r.URL.Path, "/hedwig/console/assets/") ||
 			(s.buildType == "dev" && (r.URL.Path == "/hedwig/swagger" || r.URL.Path == "/hedwig/swagger/" || r.URL.Path == "/hedwig/swagger/openapi.yaml")))) ||
-			r.URL.Path == "/webhooks/whatsapp" ||
-			r.URL.Path == "/webhooks/evolution" ||
-			(r.Method == http.MethodPost && r.URL.Path == "/console/api/login") {
+			r.URL.Path == "/hedwig/webhooks/whatsapp" ||
+			r.URL.Path == "/hedwig/webhooks/evolution" ||
+			(r.Method == http.MethodPost && r.URL.Path == "/hedwig/console/api/login") {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if r.Method == http.MethodPost && r.URL.Path == "/console/api/logout" {
+		if r.Method == http.MethodPost && r.URL.Path == "/hedwig/console/api/logout" {
 			if r.Header.Get("X-Requested-With") != "HedwigConsole" && bearerToken(r) == "" {
 				writeError(w, http.StatusForbidden, "missing csrf header")
 				return
@@ -254,30 +256,45 @@ func (s *server) withAuth(next http.Handler) http.Handler {
 			return
 		}
 		token := bearerToken(r)
-		if strings.HasPrefix(r.URL.Path, "/admin/") || strings.HasPrefix(r.URL.Path, "/console/api/") || r.URL.Path == "/metrics" {
-			authenticated := false
+		if strings.HasPrefix(r.URL.Path, "/hedwig/admin/") || strings.HasPrefix(r.URL.Path, "/hedwig/console/api/") || r.URL.Path == "/hedwig/metrics" {
+			hasAdminToken := false
+			hasConsoleSession := false
 			consoleUser := ""
-			if token != "" && secureEqual(token, s.adminToken) {
-				authenticated = true
+			if token != "" {
+				if !secureEqual(token, s.adminToken) {
+					w.Header().Set("WWW-Authenticate", "Bearer")
+					writeError(w, http.StatusUnauthorized, "unauthorized")
+					return
+				}
+				hasAdminToken = true
 				consoleUser = "admin-token"
-			} else if c, err := r.Cookie(consoleSessionCookieName); err == nil {
+			}
+			if c, err := r.Cookie(consoleSessionCookieName); err == nil {
 				if user, ok := s.consoleSessions.validate(c.Value); ok {
-					if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("X-Requested-With") != "HedwigConsole" {
+					if !hasAdminToken && r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("X-Requested-With") != "HedwigConsole" {
 						writeError(w, http.StatusForbidden, "missing csrf header")
 						return
 					}
-					authenticated = true
-					consoleUser = user
+					hasConsoleSession = true
+					if consoleUser == "" {
+						consoleUser = user
+					}
 				}
 			}
-			if !authenticated {
+			if !hasAdminToken && !hasConsoleSession {
 				w.Header().Set("WWW-Authenticate", "Bearer")
 				writeError(w, http.StatusUnauthorized, "unauthorized")
+				return
+			}
+			requiresAdminToken := strings.HasPrefix(r.URL.Path, "/hedwig/admin/") || r.URL.Path == "/hedwig/console/api/settings" || r.URL.Path == "/hedwig/metrics"
+			if requiresAdminToken && !hasAdminToken {
+				writeError(w, http.StatusForbidden, "admin token required")
 				return
 			}
 			r.Header.Set("X-Hedwig-Internal-Service", "admin")
 			ctx := context.WithValue(r.Context(), serviceContextKey, "admin")
 			ctx = context.WithValue(ctx, consoleUserContextKey, consoleUser)
+			ctx = context.WithValue(ctx, adminAuthorizedContextKey, hasAdminToken)
 			r = r.WithContext(ctx)
 			next.ServeHTTP(w, r)
 			return
@@ -311,6 +328,11 @@ func serviceFromContext(ctx context.Context) string {
 func consoleUserFromContext(ctx context.Context) string {
 	user, _ := ctx.Value(consoleUserContextKey).(string)
 	return user
+}
+
+func adminAuthorizedFromContext(ctx context.Context) bool {
+	ok, _ := ctx.Value(adminAuthorizedContextKey).(bool)
+	return ok
 }
 
 func (s *server) health(w http.ResponseWriter, r *http.Request) {

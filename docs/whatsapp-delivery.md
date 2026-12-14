@@ -14,7 +14,7 @@ Hedwig sends numeric verification codes over WhatsApp behind a single `whatsapp`
 3. Hedwig checks cooldown (`send_cooldown_seconds`), per-recipient hourly cap (`send_max_per_recipient_per_hour`), and (for Evolution) the global per-minute cap (`evolution_max_per_minute`) plus cached connection health.
 4. Hedwig generates and stores the single-use code, creates a `pending` delivery record, and dispatches the message through the selected provider.
 5. On success, Hedwig marks the delivery `accepted` and returns `delivery_id`, `provider` (`"meta"` or `"evolution"`), `sent: true`, `status: "accepted"`, and `expires_at` (never the code).
-6. The consuming service can poll `GET /hedwig/deliveries/{delivery_id}` or receive provider webhooks (`POST /webhooks/whatsapp` for Meta, `POST /webhooks/evolution` for Evolution) to track `sent`, `delivered`, `read`, `failed`, or `reported`.
+6. The consuming service can poll `GET /hedwig/deliveries/{delivery_id}` or receive provider webhooks (`POST /hedwig/webhooks/whatsapp` for Meta, `POST /hedwig/webhooks/evolution` for Evolution) to track `sent`, `delivered`, `read`, `failed`, or `reported`.
 7. If a `failed` status webhook or Meta `DID_NOT_REQUEST_CODE` button webhook arrives, Hedwig invalidates the stored code only if its generation still matches the delivery's generation.
 
 ## Configuration
@@ -43,7 +43,7 @@ Hedwig sends numeric verification codes over WhatsApp behind a single `whatsapp`
 | `HEDWIG_WHATSAPP_META_DEFAULT_LANGUAGE` | No | No | `en_US` | Meta language code for `HEDWIG_WHATSAPP_META_DEFAULT_TEMPLATE` |
 | `HEDWIG_WHATSAPP_META_DEFAULT_CODE_EXPIRATION_MINUTES` | No | No | unset | Optional expiration floor for the default Meta template |
 
-Sending and webhooks are configured independently: if no provider is configured, `POST /hedwig/send/whatsapp` returns `503`; if Meta webhook variables are unset, `/webhooks/whatsapp` returns `404`.
+Sending and webhooks are configured independently: if no provider is configured, `POST /hedwig/send/whatsapp` returns `503`; if Meta webhook variables are unset, `/hedwig/webhooks/whatsapp` returns `404`.
 
 ### Evolution API v2
 
@@ -52,7 +52,7 @@ Sending and webhooks are configured independently: if no provider is configured,
 | `HEDWIG_EVOLUTION_URL` | Yes | No | unset | Base URL of your Evolution API v2 server (`https://`, or `http://` for loopback/private/container hostnames) |
 | `HEDWIG_EVOLUTION_API_KEY` | Yes | No | unset | **Per-instance** API key (`apikey` header) — never use the global admin key |
 | `HEDWIG_EVOLUTION_INSTANCE` | Yes | No | unset | Evolution instance name (`^[A-Za-z0-9_.-]{1,100}$`) |
-| `HEDWIG_EVOLUTION_WEBHOOK_SECRET` | No | Yes | unset | Enables `POST /webhooks/evolution` via `X-Hedwig-Webhook-Secret` header |
+| `HEDWIG_EVOLUTION_WEBHOOK_SECRET` | No | Yes | unset | Enables `POST /hedwig/webhooks/evolution` via `X-Hedwig-Webhook-Secret` header |
 | `HEDWIG_EVOLUTION_TIMEOUT_SECONDS` | No | No | `5` | `1`–`8` seconds |
 | `HEDWIG_EVOLUTION_DELAY_MS` | No | No | `0` | Optional typing/delivery delay sent to Evolution API |
 

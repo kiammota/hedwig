@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { ApiError, apiRequest, setUnauthorizedHandler } from "./api.js";
+import { ApiError, apiRequest, setAdminTokenProvider, setAdminUnauthorizedHandler, setUnauthorizedHandler } from "./api.js";
 import { clearSessionState, getAuthState, login, logout, refreshSession } from "./auth.js";
 import { escapeHTML, statusBadge } from "./components.js";
 import { parseHashRoute } from "./app.js";
@@ -48,28 +48,28 @@ test("apiRequest sets CSRF header on mutations and handles 401/errors", async ()
 
   globalThis.fetch = async (url, init) => {
     calls.push({ url, init });
-    if (url === "/console/api/overview") {
+    if (url === "/hedwig/console/api/overview") {
       return new Response(JSON.stringify({ status: { api: "ok" } }), { status: 200 });
     }
-    if (url === "/admin/services") {
+    if (url === "/hedwig/admin/services") {
       return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
     }
     return new Response(JSON.stringify({ valid: true }), { status: 200 });
   };
 
   try {
-    const okRes = await apiRequest("GET", "/console/api/overview");
+    const okRes = await apiRequest("GET", "/hedwig/console/api/overview");
     assert.deepEqual(okRes, { status: { api: "ok" } });
     assert.equal(calls[0].init.credentials, "same-origin");
     assert.equal(calls[0].init.headers["X-Requested-With"], undefined);
 
-    const postRes = await apiRequest("POST", "/console/api/templates/validate", { service: "alpha", yaml: "x" });
+    const postRes = await apiRequest("POST", "/hedwig/console/api/templates/validate", { service: "alpha", yaml: "x" });
     assert.deepEqual(postRes, { valid: true });
     assert.equal(calls[1].init.headers["X-Requested-With"], "HedwigConsole");
     assert.equal(calls[1].init.headers["Content-Type"], "application/json");
 
     await assert.rejects(
-      () => apiRequest("GET", "/admin/services"),
+      () => apiRequest("GET", "/hedwig/admin/services"),
       (err) => err instanceof ApiError && err.status === 401 && err.message === "unauthorized"
     );
     assert.equal(unauthorizedCount, 1);
@@ -82,13 +82,13 @@ test("apiRequest sets CSRF header on mutations and handles 401/errors", async ()
 test("auth state updates in-memory without localStorage/sessionStorage", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
-    if (url === "/console/api/login") {
+    if (url === "/hedwig/console/api/login") {
       return new Response(JSON.stringify({ authenticated: true, username: "admin" }), { status: 200 });
     }
-    if (url === "/console/api/session") {
+    if (url === "/hedwig/console/api/session") {
       return new Response(JSON.stringify({ authenticated: true, username: "admin" }), { status: 200 });
     }
-    if (url === "/console/api/logout") {
+    if (url === "/hedwig/console/api/logout") {
       return new Response(JSON.stringify({ authenticated: false }), { status: 200 });
     }
     return new Response("{}", { status: 404 });
@@ -112,7 +112,6 @@ test("auth state updates in-memory without localStorage/sessionStorage", async (
     globalThis.fetch = originalFetch;
   }
 });
-
 
 test("dashboard presents concise, consistent installation status", async () => {
   const originalFetch = globalThis.fetch;
@@ -159,5 +158,30 @@ test("dashboard presents concise, consistent installation status", async () => {
     assert.match(container.innerHTML, /<strong>None<\/strong>/);
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test("apiRequest sends admin Bearer token when provided and handles 401 without logging out session", async () => {
+  const originalFetch = globalThis.fetch;
+  let sessionCleared = 0;
+  let adminCleared = 0;
+  setUnauthorizedHandler(() => { sessionCleared += 1; });
+  setAdminUnauthorizedHandler(() => { adminCleared += 1; });
+  setAdminTokenProvider(() => "bad-admin-token");
+
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
+
+  try {
+    await assert.rejects(
+      () => apiRequest("GET", "/hedwig/admin/services"),
+      (err) => err instanceof ApiError && err.status === 401 && err.message === "Invalid admin token"
+    );
+    assert.equal(adminCleared, 1);
+    assert.equal(sessionCleared, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    setAdminTokenProvider(null);
+    setAdminUnauthorizedHandler(null);
+    setUnauthorizedHandler(null);
   }
 });

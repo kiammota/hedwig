@@ -16,7 +16,7 @@ func newConsoleStaticHandler() http.Handler {
 	}
 	fileServer := http.FileServer(http.FS(sub))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
+		if r.URL.Path == "/hedwig/console" || r.URL.Path == "/hedwig/console/" || r.URL.Path == "/hedwig/console/index.html" {
 			data, readErr := fs.ReadFile(sub, "index.html")
 			if readErr != nil {
 				http.Error(w, "console unavailable", http.StatusInternalServerError)
@@ -28,6 +28,6 @@ func newConsoleStaticHandler() http.Handler {
 			_, _ = w.Write(data)
 			return
 		}
-		http.StripPrefix("/assets/", fileServer).ServeHTTP(w, r)
+		http.StripPrefix("/hedwig/console/assets/", fileServer).ServeHTTP(w, r)
 	})
 }

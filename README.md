@@ -38,7 +38,7 @@ Load `.env` into your shell and create a service:
 
 ```bash
 set -a; source .env; set +a
-export SERVICE_API_KEY=$(curl -s -X POST http://localhost:3060/admin/services \
+export SERVICE_API_KEY=$(curl -s -X POST http://localhost:3060/hedwig/admin/services \
   -H "Authorization: Bearer $HEDWIG_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"service":"gavion","description":"Identity API"}' | jq -r .api_key)
@@ -46,7 +46,7 @@ export SERVICE_API_KEY=$(curl -s -X POST http://localhost:3060/admin/services \
 
 ## API reference
 
-All responses are JSON (except `GET /webhooks/whatsapp` challenge and `GET /metrics`). Unknown request fields are rejected. See [`docs/openapi.yaml`](docs/openapi.yaml) for full schemas.
+All responses are JSON (except `GET /hedwig/webhooks/whatsapp` challenge and `GET /hedwig/metrics`). Unknown request fields are rejected. See [`docs/openapi.yaml`](docs/openapi.yaml) for full schemas.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
@@ -58,18 +58,18 @@ All responses are JSON (except `GET /webhooks/whatsapp` challenge and `GET /metr
 | `GET` | `/hedwig/deliveries/{delivery_id}` | API key | Check delivery status |
 | `POST` | `/hedwig/validate` | API key | Validate and consume a code |
 | `DELETE` | `/hedwig/{owner}` | API key | Delete a code |
-| `GET`, `POST` | `/webhooks/whatsapp` | Meta HMAC | Verify webhook / receive Meta delivery events |
-| `POST` | `/webhooks/evolution` | Secret header | Receive Evolution API v2 `messages.update` and `connection.update` webhooks |
-| `GET`, `POST` | `/admin/services` | Admin | List or create services |
-| `POST` | `/admin/services/{service}/rotate-key` | Admin | Issue a new API key |
-| `DELETE` | `/admin/services/{service}` | Admin | Revoke a service |
-| `GET` | `/metrics` | Admin | Prometheus metrics |
+| `GET`, `POST` | `/hedwig/webhooks/whatsapp` | Meta HMAC | Verify webhook / receive Meta delivery events |
+| `POST` | `/hedwig/webhooks/evolution` | Secret header | Receive Evolution API v2 `messages.update` and `connection.update` webhooks |
+| `GET`, `POST` | `/hedwig/admin/services` | Admin | List or create services |
+| `POST` | `/hedwig/admin/services/{service}/rotate-key` | Admin | Issue a new API key |
+| `DELETE` | `/hedwig/admin/services/{service}` | Admin | Revoke a service |
+| `GET` | `/hedwig/metrics` | Admin | Prometheus metrics |
 | `GET` | `/` | None | Embedded Web Console SPA |
-| `POST` | `/console/api/login`, `/console/api/logout` | Console | Operator session login & logout |
-| `GET` | `/console/api/session` | None / Console | Check current operator session status |
-| `GET` | `/console/api/overview`, `/console/api/settings` | Console | Installation overview & diagnostics |
-| `GET`, `POST` | `/console/api/templates`, `/console/api/templates/validate` | Console | Template catalog & YAML dry-run validator |
-| `GET` | `/console/api/deliveries`, `/console/api/deliveries/{delivery_id}` | Console | Paginated delivery inspection |
+| `POST` | `/hedwig/console/api/login`, `/hedwig/console/api/logout` | Console | Operator session login & logout |
+| `GET` | `/hedwig/console/api/session` | None / Console | Check current operator session status |
+| `GET` | `/hedwig/console/api/overview`, `/hedwig/console/api/settings` | Console | Installation overview & diagnostics |
+| `GET`, `POST` | `/hedwig/console/api/templates`, `/hedwig/console/api/templates/validate` | Console | Template catalog & YAML dry-run validator |
+| `GET` | `/hedwig/console/api/deliveries`, `/hedwig/console/api/deliveries/{delivery_id}` | Console | Paginated delivery inspection |
 
 ## Configuration
 
@@ -114,7 +114,7 @@ evolution_max_per_minute = 30
 ### Observability & Metrics
 
 - Structured JSON logs (`slog`) to stdout.
-- `GET /metrics` exports Prometheus metrics using the `hedwig_*` prefix (`hedwig_http_requests_total`, `hedwig_http_request_duration_seconds_*`, `hedwig_deliveries_total`, `hedwig_delivery_status_total`, `hedwig_whatsapp_webhook_events_total`, `hedwig_evolution_connection_up`).
+- `GET /hedwig/metrics` exports Prometheus metrics using the `hedwig_*` prefix (`hedwig_http_requests_total`, `hedwig_http_request_duration_seconds_*`, `hedwig_deliveries_total`, `hedwig_delivery_status_total`, `hedwig_whatsapp_webhook_events_total`, `hedwig_evolution_connection_up`).
 
 ## Local development & testing
 
@@ -171,7 +171,7 @@ Hedwig connects to an existing Evolution API v2 server (`POST /message/sendText/
 export HEDWIG_EVOLUTION_URL=http://localhost:8080
 export HEDWIG_EVOLUTION_API_KEY=your-instance-api-key
 export HEDWIG_EVOLUTION_INSTANCE=my-instance
-export HEDWIG_EVOLUTION_WEBHOOK_SECRET=your-webhook-secret   # optional, enables POST /webhooks/evolution
+export HEDWIG_EVOLUTION_WEBHOOK_SECRET=your-webhook-secret   # optional, enables POST /hedwig/webhooks/evolution
 ```
 
 Verify connectivity and send a test code (`000000`) without needing MongoDB:
@@ -185,7 +185,7 @@ Verify connectivity and send a test code (`000000`) without needing MongoDB:
 
 ## Web Console
 
-Hedwig includes an embedded administrative Web Console served directly from the `hedwig-api` binary at `/` (for example `http://127.0.0.1:3060/`).
+Hedwig includes an embedded administrative Web Console served directly from the `hedwig-api` binary at `/hedwig/console` (for example `http://127.0.0.1:3060/hedwig/console`).
 
 ### Configuration
 
@@ -199,7 +199,7 @@ Console authentication is **disabled by default** until both environment variabl
 - **Dashboard**: API/MongoDB health, active services, template counts, delivery status breakdown, and recent failures/reports.
 - **Services**: List registered services, create new services (one-time `cg_live_...` key reveal), rotate keys, revoke services, and inspect configured channels.
 - **WhatsApp**: Provider configuration status (Meta Cloud API `phone_number_id`, `waba_id`, Graph API version, webhook status; Evolution API v2 connection health, rate ceiling, and risk notice) and recent WhatsApp deliveries.
-- **Templates**: Read-only catalog inspection across services/locales and a dry-run YAML validator (`POST /console/api/templates/validate`).
+- **Templates**: Read-only catalog inspection across services/locales and a dry-run YAML validator (`POST /hedwig/console/api/templates/validate`).
 - **Deliveries**: Paginated, filterable delivery history (`service`, `channel`, `status`, `delivery_id`) with sanitized detail inspection.
 - **Settings**: Non-secret installation diagnostics, resolved paths, operational limits, and console-mutable vs. environment-managed configuration scope.
 

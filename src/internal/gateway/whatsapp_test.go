@@ -116,7 +116,7 @@ func signWebhookPayload(secret string, body []byte) string {
 
 func postSignedWebhook(t *testing.T, handler http.Handler, secret string, body []byte) (int, map[string]any) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, "/webhooks/whatsapp", bytes.NewReader(body))
+	req := httptest.NewRequest(http.MethodPost, "/hedwig/webhooks/whatsapp", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	if secret != "" {
 		req.Header.Set("X-Hub-Signature-256", signWebhookPayload(secret, body))
@@ -340,14 +340,14 @@ func TestWhatsAppWebhookVerifySignatureStatusAndReported(t *testing.T) {
 	)
 
 	// Verification challenge.
-	req := httptest.NewRequest(http.MethodGet, "/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=abc", nil)
+	req := httptest.NewRequest(http.MethodGet, "/hedwig/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=abc", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("wrong verify token = %d, want 403", rec.Code)
 	}
 
-	req = httptest.NewRequest(http.MethodGet, "/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token="+testWAVerifyToken+"&hub.challenge=chal123", nil)
+	req = httptest.NewRequest(http.MethodGet, "/hedwig/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token="+testWAVerifyToken+"&hub.challenge=chal123", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || rec.Body.String() != "chal123" {
@@ -369,7 +369,7 @@ func TestWhatsAppWebhookVerifySignatureStatusAndReported(t *testing.T) {
 
 	// Invalid signature -> 401.
 	badBody := []byte(`{"object":"whatsapp_business_account","entry":[]}`)
-	req = httptest.NewRequest(http.MethodPost, "/webhooks/whatsapp", bytes.NewReader(badBody))
+	req = httptest.NewRequest(http.MethodPost, "/hedwig/webhooks/whatsapp", bytes.NewReader(badBody))
 	req.Header.Set("X-Hub-Signature-256", "sha256=deadbeef")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -447,7 +447,7 @@ func TestWhatsAppWebhookVerifySignatureStatusAndReported(t *testing.T) {
 	}
 
 	// Metrics endpoint must include new delivery and webhook counters and constant RouteLabel.
-	req = httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req = httptest.NewRequest(http.MethodGet, "/hedwig/metrics", nil)
 	req.Header.Set("Authorization", "Bearer "+testAdminToken)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -504,8 +504,8 @@ func TestRouteLabelWhatsAppRoutes(t *testing.T) {
 	if got := gateway.RouteLabel(r2); got != "GET /hedwig/deliveries/{delivery_id}" {
 		t.Fatalf("RouteLabel = %q", got)
 	}
-	r3 := httptest.NewRequest(http.MethodPost, "/webhooks/whatsapp", nil)
-	if got := gateway.RouteLabel(r3); got != "POST /webhooks/whatsapp" {
+	r3 := httptest.NewRequest(http.MethodPost, "/hedwig/webhooks/whatsapp", nil)
+	if got := gateway.RouteLabel(r3); got != "POST /hedwig/webhooks/whatsapp" {
 		t.Fatalf("RouteLabel = %q", got)
 	}
 }

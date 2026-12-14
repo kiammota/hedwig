@@ -1,10 +1,12 @@
-import { api } from "../api.js";
+import { ApiError, api } from "../api.js";
+import { setAdminToken } from "../auth.js";
 import {
   copyToClipboard,
   escapeHTML,
   formatDate,
   openConfirmDialog,
   openModal,
+  renderAdminTokenPrompt,
   renderEmpty,
   renderError,
   renderLoading,
@@ -82,6 +84,18 @@ export async function renderServicesPage(container) {
       api.overview().catch(() => null),
     ]);
   } catch (err) {
+    if (err instanceof ApiError && (err.status === 403 || err.status === 401)) {
+      renderAdminTokenPrompt(container, {
+        title: "Admin Token Required",
+        description: "Viewing and managing services requires HEDWIG_ADMIN_TOKEN. Dashboard, WhatsApp, Templates, and Deliveries remain available with your console login.",
+        errorMessage: err.status === 401 ? err.message : "",
+        onSubmit: (tok) => {
+          setAdminToken(tok);
+          renderServicesPage(container);
+        },
+      });
+      return;
+    }
     container.innerHTML = renderError(err.message || "Failed to load services");
     return;
   }

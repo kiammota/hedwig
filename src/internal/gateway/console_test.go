@@ -50,7 +50,7 @@ func newConsoleTestServer(t *testing.T, store *memory.Store) http.Handler {
 func consoleLoginCookie(t *testing.T, h http.Handler, user, pass string) (*http.Cookie, int, map[string]any) {
 	t.Helper()
 	body, _ := json.Marshal(map[string]string{"username": user, "password": pass})
-	req := httptest.NewRequest("POST", "/console/api/login", strings.NewReader(string(body)))
+	req := httptest.NewRequest("POST", "/hedwig/console/api/login", strings.NewReader(string(body)))
 	req.RemoteAddr = "198.51.100.10:12345"
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -67,25 +67,25 @@ func consoleLoginCookie(t *testing.T, h http.Handler, user, pass string) (*http.
 func TestConsoleStaticUIServedPubliclyWithoutSecrets(t *testing.T) {
 	h := newConsoleTestServer(t, newTestMemStore())
 
-	req := httptest.NewRequest("GET", "/", nil)
+	req := httptest.NewRequest("GET", "/hedwig/console", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("GET / status = %d", rec.Code)
+		t.Fatalf("GET /hedwig/console status = %d", rec.Code)
 	}
 	body := rec.Body.String()
 	if !strings.Contains(body, "Hedwig Console") {
-		t.Fatalf("GET / missing Hedwig Console title")
+		t.Fatalf("GET /hedwig/console missing Hedwig Console title")
 	}
 	if strings.Contains(body, "super-secret-console-password") || strings.Contains(body, testAdminToken) {
-		t.Fatalf("GET / leaked secret material")
+		t.Fatalf("GET /hedwig/console leaked secret material")
 	}
 
-	reqJS := httptest.NewRequest("GET", "/assets/app.js", nil)
+	reqJS := httptest.NewRequest("GET", "/hedwig/console/assets/app.js", nil)
 	recJS := httptest.NewRecorder()
 	h.ServeHTTP(recJS, reqJS)
 	if recJS.Code != http.StatusOK {
-		t.Fatalf("GET /assets/app.js status = %d", recJS.Code)
+		t.Fatalf("GET /hedwig/console/assets/app.js status = %d", recJS.Code)
 	}
 }
 
@@ -103,12 +103,12 @@ func TestConsoleAuthLifecycleCSRFAndRateLimit(t *testing.T) {
 
 	// Unauthenticated protected console & admin routes return 401.
 	for _, tc := range []struct{ method, path string }{
-		{"GET", "/console/api/session"},
-		{"GET", "/console/api/overview"},
-		{"GET", "/console/api/templates"},
-		{"GET", "/console/api/deliveries"},
-		{"GET", "/console/api/settings"},
-		{"GET", "/admin/services"},
+		{"GET", "/hedwig/console/api/session"},
+		{"GET", "/hedwig/console/api/overview"},
+		{"GET", "/hedwig/console/api/templates"},
+		{"GET", "/hedwig/console/api/deliveries"},
+		{"GET", "/hedwig/console/api/settings"},
+		{"GET", "/hedwig/admin/services"},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, nil)
 		rec := httptest.NewRecorder()
@@ -119,7 +119,7 @@ func TestConsoleAuthLifecycleCSRFAndRateLimit(t *testing.T) {
 	}
 
 	// Service API key must NOT grant access to console or admin routes.
-	reqSvc := httptest.NewRequest("GET", "/console/api/overview", nil)
+	reqSvc := httptest.NewRequest("GET", "/hedwig/console/api/overview", nil)
 	reqSvc.Header.Set("Authorization", "Bearer "+testAlphaKey)
 	recSvc := httptest.NewRecorder()
 	h.ServeHTTP(recSvc, reqSvc)
@@ -142,25 +142,56 @@ func TestConsoleAuthLifecycleCSRFAndRateLimit(t *testing.T) {
 		t.Fatalf("unexpected cookie attributes: %+v", cookie)
 	}
 
-	// Cookie grants GET /console/api/session and GET /admin/services.
-	reqSess := httptest.NewRequest("GET", "/console/api/session", nil)
+	// Cookie grants GET /hedwig/console/api/session (with admin_authorized: false).
+	reqSess := httptest.NewRequest("GET", "/hedwig/console/api/session", nil)
 	reqSess.AddCookie(cookie)
 	recSess := httptest.NewRecorder()
 	h.ServeHTTP(recSess, reqSess)
-	if recSess.Code != http.StatusOK {
-		t.Fatalf("GET /console/api/session = %d", recSess.Code)
+	if recSess.Code != http.StatusOK || !strings.Contains(recSess.Body.String(), `"admin_authorized":false`) {
+		t.Fatalf("GET /hedwig/console/api/session = %d body=%s", recSess.Code, recSess.Body.String())
 	}
 
-	reqAdmin := httptest.NewRequest("GET", "/admin/services", nil)
+	// Cookie alone grants read-only overview, but admin routes/settings/metrics require HEDWIG_ADMIN_TOKEN (403).
+	for _, tc := range []struct{ method, path string }{
+		{"GET", "/hedwig/admin/services"},
+		{"POST", "/hedwig/admin/services"},
+		{"GET", "/hedwig/console/api/settings"},
+		{"GET", "/hedwig/metrics"},
+	} {
+		reqDenied := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{"service":"gamma"}`))
+		reqDenied.AddCookie(cookie)
+		if tc.method != "GET" {
+			reqDenied.Header.Set("X-Requested-With", "HedwigConsole")
+		}
+		recDenied := httptest.NewRecorder()
+		h.ServeHTTP(recDenied, reqDenied)
+		if recDenied.Code != http.StatusForbidden {
+			t.Fatalf("%s %s with cookie only = %d, want 403", tc.method, tc.path, recDenied.Code)
+		}
+	}
+
+	// Cookie + wrong admin token returns 401 (never falls back silently to cookie).
+	reqBadTok := httptest.NewRequest("GET", "/hedwig/admin/services", nil)
+	reqBadTok.AddCookie(cookie)
+	reqBadTok.Header.Set("Authorization", "Bearer wrong-admin-token")
+	recBadTok := httptest.NewRecorder()
+	h.ServeHTTP(recBadTok, reqBadTok)
+	if recBadTok.Code != http.StatusUnauthorized {
+		t.Fatalf("GET /hedwig/admin/services with bad admin token = %d, want 401", recBadTok.Code)
+	}
+
+	// Cookie + valid admin token grants full admin access.
+	reqAdmin := httptest.NewRequest("GET", "/hedwig/admin/services", nil)
 	reqAdmin.AddCookie(cookie)
+	reqAdmin.Header.Set("Authorization", "Bearer "+testAdminToken)
 	recAdmin := httptest.NewRecorder()
 	h.ServeHTTP(recAdmin, reqAdmin)
 	if recAdmin.Code != http.StatusOK {
-		t.Fatalf("GET /admin/services with session cookie = %d", recAdmin.Code)
+		t.Fatalf("GET /hedwig/admin/services with admin token = %d", recAdmin.Code)
 	}
 
 	// Cookie-authenticated mutation WITHOUT X-Requested-With: HedwigConsole is rejected with 403 (CSRF guard).
-	reqNoCSRF := httptest.NewRequest("POST", "/admin/services", strings.NewReader(`{"service":"gamma"}`))
+	reqNoCSRF := httptest.NewRequest("POST", "/hedwig/console/api/templates/validate", strings.NewReader(`{"service":"alpha","yaml":"x"}`))
 	reqNoCSRF.AddCookie(cookie)
 	recNoCSRF := httptest.NewRecorder()
 	h.ServeHTTP(recNoCSRF, reqNoCSRF)
@@ -168,18 +199,19 @@ func TestConsoleAuthLifecycleCSRFAndRateLimit(t *testing.T) {
 		t.Fatalf("cookie POST without CSRF header = %d, want 403", recNoCSRF.Code)
 	}
 
-	// Cookie-authenticated mutation WITH X-Requested-With: HedwigConsole succeeds.
-	reqCSRF := httptest.NewRequest("POST", "/admin/services", strings.NewReader(`{"service":"gamma","description":"Gamma app"}`))
+	// Admin-token mutation succeeds on /admin/services.
+	reqCSRF := httptest.NewRequest("POST", "/hedwig/admin/services", strings.NewReader(`{"service":"gamma","description":"Gamma app"}`))
 	reqCSRF.AddCookie(cookie)
+	reqCSRF.Header.Set("Authorization", "Bearer "+testAdminToken)
 	reqCSRF.Header.Set("X-Requested-With", "HedwigConsole")
 	recCSRF := httptest.NewRecorder()
 	h.ServeHTTP(recCSRF, reqCSRF)
 	if recCSRF.Code != http.StatusCreated {
-		t.Fatalf("cookie POST with CSRF header = %d body=%s", recCSRF.Code, recCSRF.Body.String())
+		t.Fatalf("admin POST /hedwig/admin/services = %d body=%s", recCSRF.Code, recCSRF.Body.String())
 	}
 
 	// Logout revokes the session cookie immediately.
-	reqLogout := httptest.NewRequest("POST", "/console/api/logout", nil)
+	reqLogout := httptest.NewRequest("POST", "/hedwig/console/api/logout", nil)
 	reqLogout.AddCookie(cookie)
 	reqLogout.Header.Set("X-Requested-With", "HedwigConsole")
 	recLogout := httptest.NewRecorder()
@@ -188,7 +220,7 @@ func TestConsoleAuthLifecycleCSRFAndRateLimit(t *testing.T) {
 		t.Fatalf("logout = %d", recLogout.Code)
 	}
 
-	reqAfter := httptest.NewRequest("GET", "/console/api/session", nil)
+	reqAfter := httptest.NewRequest("GET", "/hedwig/console/api/session", nil)
 	reqAfter.AddCookie(cookie)
 	recAfter := httptest.NewRecorder()
 	h.ServeHTTP(recAfter, reqAfter)
@@ -234,7 +266,7 @@ func TestConsoleOverviewTemplatesDeliveriesAndSettingsRedaction(t *testing.T) {
 	}
 
 	// Overview
-	reqOv := httptest.NewRequest("GET", "/console/api/overview", nil)
+	reqOv := httptest.NewRequest("GET", "/hedwig/console/api/overview", nil)
 	reqOv.AddCookie(cookie)
 	recOv := httptest.NewRecorder()
 	h.ServeHTTP(recOv, reqOv)
@@ -246,7 +278,7 @@ func TestConsoleOverviewTemplatesDeliveriesAndSettingsRedaction(t *testing.T) {
 	}
 
 	// Templates & dry-run validation
-	reqTmpl := httptest.NewRequest("GET", "/console/api/templates", nil)
+	reqTmpl := httptest.NewRequest("GET", "/hedwig/console/api/templates", nil)
 	reqTmpl.AddCookie(cookie)
 	recTmpl := httptest.NewRecorder()
 	h.ServeHTTP(recTmpl, reqTmpl)
@@ -255,7 +287,7 @@ func TestConsoleOverviewTemplatesDeliveriesAndSettingsRedaction(t *testing.T) {
 	}
 
 	badYAML := `{"service":"alpha","yaml":"default_locale: en\ntemplates:\n  login:\n    email:\n      en:\n        subject: Hi\n        text: No code placeholder\n"}`
-	reqVal := httptest.NewRequest("POST", "/console/api/templates/validate", strings.NewReader(badYAML))
+	reqVal := httptest.NewRequest("POST", "/hedwig/console/api/templates/validate", strings.NewReader(badYAML))
 	reqVal.AddCookie(cookie)
 	reqVal.Header.Set("X-Requested-With", "HedwigConsole")
 	recVal := httptest.NewRecorder()
@@ -265,7 +297,7 @@ func TestConsoleOverviewTemplatesDeliveriesAndSettingsRedaction(t *testing.T) {
 	}
 
 	// Deliveries list + single lookup with secret redaction
-	reqDel := httptest.NewRequest("GET", "/console/api/deliveries?channel=whatsapp&status=failed", nil)
+	reqDel := httptest.NewRequest("GET", "/hedwig/console/api/deliveries?channel=whatsapp&status=failed", nil)
 	reqDel.AddCookie(cookie)
 	recDel := httptest.NewRecorder()
 	h.ServeHTTP(recDel, reqDel)
@@ -276,7 +308,7 @@ func TestConsoleOverviewTemplatesDeliveriesAndSettingsRedaction(t *testing.T) {
 		t.Fatalf("deliveries list leaked sensitive fields")
 	}
 
-	reqOne := httptest.NewRequest("GET", "/console/api/deliveries/dl_11111111111111111111111111111111", nil)
+	reqOne := httptest.NewRequest("GET", "/hedwig/console/api/deliveries/dl_11111111111111111111111111111111", nil)
 	reqOne.AddCookie(cookie)
 	recOne := httptest.NewRecorder()
 	h.ServeHTTP(recOne, reqOne)
@@ -284,9 +316,18 @@ func TestConsoleOverviewTemplatesDeliveriesAndSettingsRedaction(t *testing.T) {
 		t.Fatalf("delivery detail = %d %s", recOne.Code, recOne.Body.String())
 	}
 
-	// Settings must not contain secrets
-	reqSet := httptest.NewRequest("GET", "/console/api/settings", nil)
+	// Settings requires admin token (403 with cookie only) and must not contain secrets
+	reqSetDenied := httptest.NewRequest("GET", "/hedwig/console/api/settings", nil)
+	reqSetDenied.AddCookie(cookie)
+	recSetDenied := httptest.NewRecorder()
+	h.ServeHTTP(recSetDenied, reqSetDenied)
+	if recSetDenied.Code != http.StatusForbidden {
+		t.Fatalf("settings with cookie only = %d, want 403", recSetDenied.Code)
+	}
+
+	reqSet := httptest.NewRequest("GET", "/hedwig/console/api/settings", nil)
 	reqSet.AddCookie(cookie)
+	reqSet.Header.Set("Authorization", "Bearer "+testAdminToken)
 	recSet := httptest.NewRecorder()
 	h.ServeHTTP(recSet, reqSet)
 	if recSet.Code != http.StatusOK {

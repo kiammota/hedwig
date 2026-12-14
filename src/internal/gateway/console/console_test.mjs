@@ -5,6 +5,7 @@ import { ApiError, apiRequest, setUnauthorizedHandler } from "./api.js";
 import { clearSessionState, getAuthState, login, logout, refreshSession } from "./auth.js";
 import { escapeHTML, statusBadge } from "./components.js";
 import { parseHashRoute } from "./app.js";
+import { renderDashboardPage } from "./pages/dashboard.js";
 
 test("escapeHTML escapes all HTML metacharacters", () => {
   assert.equal(
@@ -107,6 +108,55 @@ test("auth state updates in-memory without localStorage/sessionStorage", async (
     await logout();
     assert.equal(getAuthState().authenticated, false);
     assert.equal(getAuthState().username, "");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("dashboard presents concise, consistent installation status", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    status: { storage_ok: true, app_version: "2.2.0" },
+    services: { active: 1, total: 1 },
+    templates: { templates: 0, locales: 0, services: 0 },
+    whatsapp: {
+      sending_enabled: false,
+      default_provider: "none",
+      meta: { enabled: false, webhooks_enabled: false },
+      evolution: { enabled: false },
+    },
+    email: { enabled: false },
+    deliveries: {
+      total: 2,
+      by_status: { failed: 1, reported: 1 },
+      recent_failures: [{
+        delivery_id: "delivery_1",
+        service: "alpha",
+        channel: "email",
+        recipient_masked: "k***@example.com",
+        status: "reported",
+        updated_at: "2026-12-14T12:00:00Z",
+      }],
+    },
+  }), { status: 200 });
+
+  try {
+    const container = { innerHTML: "" };
+    await renderDashboardPage(container);
+
+    assert.match(container.innerHTML, /<div class="dashboard">/);
+    assert.doesNotMatch(container.innerHTML, /<main/);
+    assert.match(container.innerHTML, /<span class="dashboard-label">Storage<\/span>/);
+    assert.match(container.innerHTML, /Available/);
+    assert.doesNotMatch(container.innerHTML, /API &amp; Storage/);
+    assert.match(container.innerHTML, /0 locales · 0 template services/);
+    assert.match(container.innerHTML, /2 failed or reported/);
+    assert.match(container.innerHTML, /Recent delivery issues/);
+    assert.match(container.innerHTML, /View all/);
+    assert.doesNotMatch(container.innerHTML, /Filter failed/);
+    assert.match(container.innerHTML, /Default WhatsApp provider:/);
+    assert.match(container.innerHTML, /<strong>None<\/strong>/);
   } finally {
     globalThis.fetch = originalFetch;
   }

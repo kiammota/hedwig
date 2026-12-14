@@ -1,10 +1,30 @@
 import { api } from "../api.js";
-import { escapeHTML, formatDate, renderEmpty, renderError, renderLoading, statusBadge } from "../components.js";
+import { escapeHTML, formatDate, renderError, renderLoading, statusBadge } from "../components.js";
 
 const STATUS_ORDER = ["pending", "accepted", "sent", "delivered", "read", "failed", "reported"];
 
+function providerName(provider) {
+  const key = String(provider || "").trim().toLowerCase();
+  const names = {
+    meta: "Meta Cloud API",
+    evolution: "Evolution API",
+    none: "None",
+  };
+  return names[key] || (key ? escapeHTML(provider) : "None");
+}
+
+function channelState(enabled, detail = "") {
+  const state = enabled ? "Enabled" : "Disabled";
+  return `
+    <span class="dashboard-state ${enabled ? "is-enabled" : "is-disabled"}">
+      <span class="dashboard-dot" aria-hidden="true"></span>${state}
+    </span>
+    ${detail ? `<span class="dashboard-detail">${escapeHTML(detail)}</span>` : ""}
+  `;
+}
+
 export async function renderDashboardPage(container) {
-  container.innerHTML = renderLoading("Loading installation overview...");
+  container.innerHTML = renderLoading("Loading overview...");
 
   let data;
   try {
@@ -28,142 +48,149 @@ export async function renderDashboardPage(container) {
   const email = data.email || {};
   const deliv = data.deliveries || {};
   const byStatus = deliv.by_status || {};
-  const recentFails = Array.isArray(deliv.recent_failures) ? deliv.recent_failures : [];
+  const recentIssues = Array.isArray(deliv.recent_failures) ? deliv.recent_failures : [];
+
+  const failedCount = Number(byStatus.failed ?? 0);
+  const reportedCount = Number(byStatus.reported ?? 0);
+  const issueCount = failedCount + reportedCount;
+  const storageAvailable = Boolean(st.storage_ok);
+  const defaultProvider = String(wa.default_provider || "none").trim().toLowerCase();
+  const metaEnabled = Boolean(meta.enabled);
+  const evoEnabled = Boolean(evo.enabled);
+  const emailEnabled = Boolean(email.enabled);
 
   const attention = [];
-  if (evo.enabled && evo.connection_known && !evo.connection_open) {
-    attention.push(`Evolution connection is ${evo.connection_state || "down"} — scan QR / reconnect in Evolution API.`);
+  if (evoEnabled && evo.connection_known && !evo.connection_open) {
+    attention.push(`Evolution API is disconnected (${evo.connection_state || "unknown"}).`);
   }
-  if (meta.enabled && !meta.webhooks_enabled) {
-    attention.push("Meta Cloud API is enabled without webhooks (delivery tracking off).");
+  if (metaEnabled && !meta.webhooks_enabled) {
+    attention.push("Meta webhooks are disabled; delivery status updates may be unavailable.");
   }
-  if (!wa.sending_enabled && !email.enabled) {
-    attention.push("No outbound delivery channels are configured.");
+  if (!wa.sending_enabled && !emailEnabled) {
+    attention.push("No outbound delivery channel is enabled.");
   }
+
+  const evoConnection = !evoEnabled
+    ? "Not configured"
+    : evo.connection_open
+      ? "Connected"
+      : evo.connection_known
+        ? (evo.connection_state || "Disconnected")
+        : "Connection status unknown";
 
   container.innerHTML = `
-    <div class="grid grid-4" style="margin-bottom:16px;">
-      <div class="card stat-card">
-        <span class="stat-label">API &amp; Storage</span>
-        <div class="stat-value" style="display:flex;align-items:center;gap:8px;font-size:18px;">
-          ${statusBadge(st.storage_ok ? "active" : "failed")}
-          <span>${st.storage_ok ? "Healthy" : "Degraded"}</span>
+    <div class="dashboard">
+      <section class="dashboard-overview" aria-label="Installation overview">
+        <div class="dashboard-stat">
+          <span class="dashboard-label">Storage</span>
+          <strong class="dashboard-value">${storageAvailable ? "Available" : "Unavailable"}</strong>
+          <span class="dashboard-meta">${escapeHTML(st.app_version ? `v${st.app_version}` : "Version unknown")}</span>
         </div>
-        <span class="stat-sub">Version ${escapeHTML(st.app_version || "dev")}</span>
-      </div>
-      <div class="card stat-card">
-        <span class="stat-label">Services</span>
-        <div class="stat-value">${escapeHTML(svcs.active ?? 0)} / ${escapeHTML(svcs.total ?? 0)}</div>
-        <span class="stat-sub">Active / Total registered</span>
-      </div>
-      <div class="card stat-card">
-        <span class="stat-label">Templates</span>
-        <div class="stat-value">${escapeHTML(tmpl.templates ?? 0)}</div>
-        <span class="stat-sub">${escapeHTML(tmpl.locales ?? 0)} locales across ${escapeHTML(tmpl.services ?? 0)} services</span>
-      </div>
-      <div class="card stat-card">
-        <span class="stat-label">Total Deliveries</span>
-        <div class="stat-value">${escapeHTML(deliv.total ?? 0)}</div>
-        <span class="stat-sub">${escapeHTML((byStatus.failed || 0) + (byStatus.reported || 0))} failed or reported</span>
-      </div>
-    </div>
+        <div class="dashboard-stat">
+          <span class="dashboard-label">Services</span>
+          <strong class="dashboard-value">${escapeHTML(svcs.active ?? 0)} <span>/ ${escapeHTML(svcs.total ?? 0)}</span></strong>
+          <span class="dashboard-meta">Active / registered</span>
+        </div>
+        <div class="dashboard-stat">
+          <span class="dashboard-label">Templates</span>
+          <strong class="dashboard-value">${escapeHTML(tmpl.templates ?? 0)}</strong>
+          <span class="dashboard-meta">${escapeHTML(tmpl.locales ?? 0)} locales · ${escapeHTML(tmpl.services ?? 0)} template services</span>
+        </div>
+        <div class="dashboard-stat">
+          <span class="dashboard-label">Deliveries</span>
+          <strong class="dashboard-value">${escapeHTML(deliv.total ?? 0)}</strong>
+          <span class="dashboard-meta">${escapeHTML(issueCount)} failed or reported</span>
+        </div>
+      </section>
 
-    ${
-      attention.length > 0
-        ? `<div class="alert alert-error" style="margin-bottom:16px;">
-            <strong>Needs attention:</strong> ${attention.map((item) => escapeHTML(item)).join(" • ")}
-          </div>`
-        : ""
-    }
+      ${attention.length ? `
+        <section class="dashboard-notices" aria-label="Configuration notices">
+          ${attention.map((item) => `<p>${escapeHTML(item)}</p>`).join("")}
+        </section>
+      ` : ""}
 
-    <div class="grid grid-2" style="margin-bottom:16px;">
-      <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">Channel &amp; Provider Integrations</h2>
-          <a class="btn btn-sm" href="#/whatsapp">WhatsApp details</a>
-        </div>
-        <div class="kv-list">
-          <div class="kv-key">Default WhatsApp Provider</div>
-          <div class="kv-val mono">${escapeHTML(wa.default_provider || "none")}${wa.provider_source ? ` <span style="color:var(--text-dim);">(${escapeHTML(wa.provider_source)})</span>` : ""}</div>
-          <div class="kv-key">WhatsApp (Meta Official)</div>
-          <div class="kv-val">${statusBadge(meta.enabled ? "enabled" : "disabled")} ${meta.phone_number_id ? `<span class="mono" style="margin-left:6px;">${escapeHTML(meta.phone_number_id)}</span>` : ""}</div>
-          <div class="kv-key">WhatsApp (Evolution API)</div>
-          <div class="kv-val">
-            ${statusBadge(evo.enabled ? "enabled" : "disabled")}
-            ${evo.enabled ? `<span class="badge badge-warning" style="margin-left:6px;">Unofficial connection</span>` : ""}
-            ${
-              evo.enabled && evo.connection_known
-                ? `<span class="mono" style="margin-left:6px;">state: ${escapeHTML(evo.connection_state || "unknown")}</span>`
-                : ""
-            }
-          </div>
-          ${
-            evo.enabled && evo.last_check
-              ? `<div class="kv-key">Evolution Last Check</div><div class="kv-val">${formatDate(evo.last_check)}</div>`
-              : ""
-          }
-          <div class="kv-key">Email (SMTP)</div>
-          <div class="kv-val">${statusBadge(email.enabled ? "enabled" : "disabled")} ${email.host ? `<span class="mono" style="margin-left:6px;">${escapeHTML(email.host)}:${escapeHTML(email.port)}</span>` : ""}</div>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="card-header">
-          <h2 class="card-title">Delivery Status Breakdown</h2>
-          <a class="btn btn-sm" href="#/deliveries">View all</a>
-        </div>
-        <div class="grid grid-4" style="gap:8px;">
-          ${STATUS_ORDER.map((s) => `
-            <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px 10px;">
-              <div style="margin-bottom:4px;">${statusBadge(s)}</div>
-              <div style="font-size:16px;font-weight:600;">${escapeHTML(byStatus[s] ?? 0)}</div>
+      <div class="dashboard-columns">
+        <section class="dashboard-section">
+          <header class="dashboard-section-header">
+            <h2>Delivery channels</h2>
+            <a href="#/whatsapp">Configuration</a>
+          </header>
+          <div class="dashboard-channel-list">
+            <div class="dashboard-channel">
+              <div>
+                <strong>WhatsApp · Meta</strong>
+                ${defaultProvider === "meta" ? '<span class="dashboard-default">Default</span>' : ""}
+              </div>
+              <div>${channelState(metaEnabled, metaEnabled ? "Official API" : "Not configured")}</div>
             </div>
-          `).join("")}
-        </div>
-      </div>
-    </div>
+            <div class="dashboard-channel">
+              <div>
+                <strong>WhatsApp · Evolution</strong>
+                ${defaultProvider === "evolution" ? '<span class="dashboard-default">Default</span>' : ""}
+              </div>
+              <div>${channelState(evoEnabled, evoConnection)}</div>
+            </div>
+            <div class="dashboard-channel">
+              <div><strong>Email · SMTP</strong></div>
+              <div>${channelState(emailEnabled, emailEnabled ? "Configured" : "Not configured")}</div>
+            </div>
+          </div>
+          <p class="dashboard-provider">Default WhatsApp provider: <strong>${providerName(defaultProvider)}</strong></p>
+        </section>
 
-    <div class="card">
-      <div class="card-header">
-        <h2 class="card-title">Recent Failures &amp; Reported Deliveries</h2>
-        <a class="btn btn-sm" href="#/deliveries?status=failed">Filter failed</a>
+        <section class="dashboard-section">
+          <header class="dashboard-section-header">
+            <h2>Delivery status</h2>
+            <a href="#/deliveries">All deliveries</a>
+          </header>
+          <div class="dashboard-status-grid">
+            ${STATUS_ORDER.map((status) => `
+              <div class="dashboard-status-item">
+                <span>${escapeHTML(status)}</span>
+                <strong>${escapeHTML(byStatus[status] ?? 0)}</strong>
+              </div>
+            `).join("")}
+          </div>
+        </section>
       </div>
-      ${
-        recentFails.length === 0
-          ? renderEmpty("No recent delivery failures", "Failed or reported deliveries will appear here.")
+
+      <section class="dashboard-section dashboard-issues">
+        <header class="dashboard-section-header">
+          <h2>Recent delivery issues</h2>
+          <a href="#/deliveries">View all</a>
+        </header>
+        ${recentIssues.length === 0
+          ? '<p class="dashboard-empty">No failed or reported deliveries.</p>'
           : `
             <div class="table-wrap">
               <table class="table">
                 <thead>
                   <tr>
-                    <th>Delivery ID</th>
+                    <th>Delivery</th>
                     <th>Service</th>
                     <th>Channel</th>
-                    <th>Provider</th>
                     <th>Recipient</th>
                     <th>Status</th>
-                    <th>Error Code</th>
                     <th>Updated</th>
                   </tr>
                 </thead>
                 <tbody>
-                  ${recentFails.map((d) => `
+                  ${recentIssues.map((delivery) => `
                     <tr>
-                      <td class="mono"><a href="#/deliveries?q=${encodeURIComponent(d.delivery_id)}">${escapeHTML(d.delivery_id)}</a></td>
-                      <td>${escapeHTML(d.service)}</td>
-                      <td>${escapeHTML(d.channel)}</td>
-                      <td class="mono">${escapeHTML(d.provider || "—")}</td>
-                      <td class="mono">${escapeHTML(d.recipient_masked || "—")}</td>
-                      <td>${statusBadge(d.status)}</td>
-                      <td class="mono">${d.error_code != null ? escapeHTML(d.error_code) : "—"}</td>
-                      <td>${formatDate(d.updated_at)}</td>
+                      <td class="mono"><a href="#/deliveries?q=${encodeURIComponent(delivery.delivery_id)}">${escapeHTML(delivery.delivery_id)}</a></td>
+                      <td>${escapeHTML(delivery.service)}</td>
+                      <td>${escapeHTML(delivery.channel)}</td>
+                      <td class="mono">${escapeHTML(delivery.recipient_masked || "—")}</td>
+                      <td>${statusBadge(delivery.status)}</td>
+                      <td>${formatDate(delivery.updated_at)}</td>
                     </tr>
                   `).join("")}
                 </tbody>
               </table>
             </div>
           `
-      }
+        }
+      </section>
     </div>
   `;
 }

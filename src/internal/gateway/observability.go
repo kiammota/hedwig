@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"codegen/internal/delivery/whatsapp/evolution"
 )
 
 type metricKey struct {
@@ -20,14 +22,21 @@ type metricKey struct {
 }
 
 type deliveryMetricKey struct {
-	channel string
-	service string
-	result  string
+	channel  string
+	provider string
+	service  string
+	result   string
 }
 
 type deliveryStatusMetricKey struct {
-	channel string
-	status  string
+	channel  string
+	provider string
+	status   string
+}
+
+type waWebhookMetricKey struct {
+	provider string
+	result   string
 }
 
 type requestMetrics struct {
@@ -36,8 +45,11 @@ type requestMetrics struct {
 	durations      map[metricKey]float64
 	deliveries     map[deliveryMetricKey]uint64
 	deliveryStatus map[deliveryStatusMetricKey]uint64
-	waWebhook      map[string]uint64
+	waWebhook      map[waWebhookMetricKey]uint64
 	inFlight       atomic.Int64
+	evoHealth      *evolution.HealthCache
+	evoConnKnown   atomic.Bool
+	evoConnUp      atomic.Int64
 }
 
 func newRequestMetrics() *requestMetrics {
@@ -46,26 +58,35 @@ func newRequestMetrics() *requestMetrics {
 		durations:      make(map[metricKey]float64),
 		deliveries:     make(map[deliveryMetricKey]uint64),
 		deliveryStatus: make(map[deliveryStatusMetricKey]uint64),
-		waWebhook:      make(map[string]uint64),
+		waWebhook:      make(map[waWebhookMetricKey]uint64),
 	}
 }
 
-func (m *requestMetrics) recordDelivery(channel, service, result string) {
+func (m *requestMetrics) recordDelivery(channel, provider, service, result string) {
 	m.mu.Lock()
-	m.deliveries[deliveryMetricKey{channel: channel, service: service, result: result}]++
+	m.deliveries[deliveryMetricKey{channel: channel, provider: provider, service: service, result: result}]++
 	m.mu.Unlock()
 }
 
-func (m *requestMetrics) recordDeliveryStatus(channel, status string) {
+func (m *requestMetrics) recordDeliveryStatus(channel, provider, status string) {
 	m.mu.Lock()
-	m.deliveryStatus[deliveryStatusMetricKey{channel: channel, status: status}]++
+	m.deliveryStatus[deliveryStatusMetricKey{channel: channel, provider: provider, status: status}]++
 	m.mu.Unlock()
 }
 
-func (m *requestMetrics) recordWhatsAppWebhookEvent(result string) {
+func (m *requestMetrics) recordWhatsAppWebhookEvent(provider, result string) {
 	m.mu.Lock()
-	m.waWebhook[result]++
+	m.waWebhook[waWebhookMetricKey{provider: provider, result: result}]++
 	m.mu.Unlock()
+}
+
+func (m *requestMetrics) setEvolutionConnectionUp(up bool) {
+	m.evoConnKnown.Store(true)
+	if up {
+		m.evoConnUp.Store(1)
+	} else {
+		m.evoConnUp.Store(0)
+	}
 }
 
 type statusRecorder struct {
@@ -111,6 +132,8 @@ func RouteLabel(r *http.Request) string {
 		return "DELETE /codegen/{owner}"
 	case path == "/webhooks/whatsapp":
 		return r.Method + " /webhooks/whatsapp"
+	case path == "/webhooks/evolution":
+		return r.Method + " /webhooks/evolution"
 	case path == "/admin/services":
 		return r.Method + " /admin/services"
 	case strings.Contains(path, "/rotate-key"):
@@ -192,7 +215,7 @@ func (m *requestMetrics) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	for key := range m.deliveryStatus {
 		statusKeys = append(statusKeys, key)
 	}
-	whKeys := make([]string, 0, len(m.waWebhook))
+	whKeys := make([]waWebhookMetricKey, 0, len(m.waWebhook))
 	for key := range m.waWebhook {
 		whKeys = append(whKeys, key)
 	}
@@ -216,6 +239,9 @@ func (m *requestMetrics) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 		if a.channel != b.channel {
 			return a.channel < b.channel
 		}
+		if a.provider != b.provider {
+			return a.provider < b.provider
+		}
 		if a.service != b.service {
 			return a.service < b.service
 		}
@@ -226,9 +252,18 @@ func (m *requestMetrics) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 		if a.channel != b.channel {
 			return a.channel < b.channel
 		}
+		if a.provider != b.provider {
+			return a.provider < b.provider
+		}
 		return a.status < b.status
 	})
-	sort.Strings(whKeys)
+	sort.Slice(whKeys, func(i, j int) bool {
+		a, b := whKeys[i], whKeys[j]
+		if a.provider != b.provider {
+			return a.provider < b.provider
+		}
+		return a.result < b.result
+	})
 
 	_, _ = fmt.Fprintln(w, "# HELP codegen_http_requests_total Total HTTP requests handled.")
 	_, _ = fmt.Fprintln(w, "# TYPE codegen_http_requests_total counter")
@@ -247,19 +282,32 @@ func (m *requestMetrics) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	_, _ = fmt.Fprintln(w, "# HELP codegen_deliveries_total Total code delivery attempts.")
 	_, _ = fmt.Fprintln(w, "# TYPE codegen_deliveries_total counter")
 	for _, key := range deliveryKeys {
-		labels := fmt.Sprintf(`channel=%s,service=%s,result=%s`, strconv.Quote(key.channel), strconv.Quote(key.service), strconv.Quote(key.result))
+		labels := fmt.Sprintf(`channel=%s,provider=%s,service=%s,result=%s`, strconv.Quote(key.channel), strconv.Quote(key.provider), strconv.Quote(key.service), strconv.Quote(key.result))
 		_, _ = fmt.Fprintf(w, "codegen_deliveries_total{%s} %d\n", labels, m.deliveries[key])
 	}
 	_, _ = fmt.Fprintln(w, "# HELP codegen_delivery_status_total Total delivery status transitions.")
 	_, _ = fmt.Fprintln(w, "# TYPE codegen_delivery_status_total counter")
 	for _, key := range statusKeys {
-		labels := fmt.Sprintf(`channel=%s,status=%s`, strconv.Quote(key.channel), strconv.Quote(key.status))
+		labels := fmt.Sprintf(`channel=%s,provider=%s,status=%s`, strconv.Quote(key.channel), strconv.Quote(key.provider), strconv.Quote(key.status))
 		_, _ = fmt.Fprintf(w, "codegen_delivery_status_total{%s} %d\n", labels, m.deliveryStatus[key])
 	}
 	_, _ = fmt.Fprintln(w, "# HELP codegen_whatsapp_webhook_events_total Total WhatsApp webhook events processed.")
 	_, _ = fmt.Fprintln(w, "# TYPE codegen_whatsapp_webhook_events_total counter")
-	for _, res := range whKeys {
-		_, _ = fmt.Fprintf(w, "codegen_whatsapp_webhook_events_total{result=%s} %d\n", strconv.Quote(res), m.waWebhook[res])
+	for _, key := range whKeys {
+		labels := fmt.Sprintf(`provider=%s,result=%s`, strconv.Quote(key.provider), strconv.Quote(key.result))
+		_, _ = fmt.Fprintf(w, "codegen_whatsapp_webhook_events_total{%s} %d\n", labels, m.waWebhook[key])
+	}
+	if m.evoHealth != nil {
+		snap := m.evoHealth.Snapshot()
+		if snap.Known {
+			val := 0
+			if snap.Open {
+				val = 1
+			}
+			_, _ = fmt.Fprintf(w, "# HELP codegen_evolution_connection_up Whether the Evolution API WhatsApp connection is open (1) or down (0).\n# TYPE codegen_evolution_connection_up gauge\ncodegen_evolution_connection_up %d\n", val)
+		}
+	} else if m.evoConnKnown.Load() {
+		_, _ = fmt.Fprintf(w, "# HELP codegen_evolution_connection_up Whether the Evolution API WhatsApp connection is open (1) or down (0).\n# TYPE codegen_evolution_connection_up gauge\ncodegen_evolution_connection_up %d\n", m.evoConnUp.Load())
 	}
 	_, _ = fmt.Fprintf(w, "# HELP codegen_http_requests_in_flight Number of non-scrape requests currently being handled.\n# TYPE codegen_http_requests_in_flight gauge\ncodegen_http_requests_in_flight %d\n", m.inFlight.Load())
 }

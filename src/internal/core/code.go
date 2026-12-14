@@ -72,6 +72,14 @@ type RateLimitedError struct {
 
 func (e *RateLimitedError) Error() string { return e.Message }
 
+// ServiceBusyError indicates an installation-wide capacity ceiling or down provider (HTTP 503).
+type ServiceBusyError struct {
+	RetryAfter time.Duration
+	Message    string
+}
+
+func (e *ServiceBusyError) Error() string { return e.Message }
+
 // DeliveryError describes a classified provider failure.
 type DeliveryError struct {
 	Kind         DeliveryErrorKind
@@ -108,6 +116,7 @@ type Limits struct {
 	MaxBodyBytes               int64
 	SendCooldownSeconds        int
 	SendMaxPerRecipientPerHour int
+	EvolutionMaxPerMinute      int
 }
 
 // DefaultLimits returns the default operational limits.
@@ -122,6 +131,7 @@ func DefaultLimits() Limits {
 		MaxBodyBytes:               1 << 20,        // 1048576 (1 MiB)
 		SendCooldownSeconds:        60,
 		SendMaxPerRecipientPerHour: 5,
+		EvolutionMaxPerMinute:      30,
 	}
 }
 
@@ -152,6 +162,7 @@ type Delivery struct {
 	Service           string         `bson:"service" json:"-"`
 	Owner             string         `bson:"owner" json:"owner"`
 	Channel           Channel        `bson:"channel" json:"channel"`
+	Provider          string         `bson:"provider,omitempty" json:"provider,omitempty"`
 	Template          string         `bson:"template" json:"-"`
 	Locale            string         `bson:"locale" json:"-"`
 	Generation        string         `bson:"generation" json:"-"`
@@ -364,4 +375,43 @@ func CanTransitionStatus(current, next DeliveryStatus) bool {
 	curRank := StatusRank(current)
 	nextRank := StatusRank(next)
 	return curRank >= 0 && nextRank > curRank
+}
+
+// FormatExpiresInText formats a minute count for built-in or custom text templates.
+func FormatExpiresInText(minutes int, locale string) string {
+	if minutes < 1 {
+		minutes = 1
+	}
+	lower := strings.ToLower(strings.TrimSpace(locale))
+	switch {
+	case lower == "pt" || strings.HasPrefix(lower, "pt-"):
+		if minutes == 1 {
+			return "1 minuto"
+		}
+		return fmt.Sprintf("%d minutos", minutes)
+	case lower == "en" || strings.HasPrefix(lower, "en-"):
+		if minutes == 1 {
+			return "1 minute"
+		}
+		return fmt.Sprintf("%d minutes", minutes)
+	default:
+		return fmt.Sprintf("%d min", minutes)
+	}
+}
+
+// TitleCaseSlug converts a service slug (e.g. "acme-auth") into a human-friendly label ("Acme Auth").
+func TitleCaseSlug(slug string) string {
+	parts := strings.FieldsFunc(slug, func(r rune) bool {
+		return r == '-' || r == '_'
+	})
+	if len(parts) == 0 {
+		return slug
+	}
+	for i, part := range parts {
+		if part == "" {
+			continue
+		}
+		parts[i] = strings.ToUpper(part[:1]) + strings.ToLower(part[1:])
+	}
+	return strings.Join(parts, " ")
 }

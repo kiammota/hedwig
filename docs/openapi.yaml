@@ -95,7 +95,7 @@ paths:
   /codegen/send/whatsapp:
     post:
       operationId: sendWhatsAppCode
-      summary: Gera e envia um código de verificação via WhatsApp Cloud API (template de autenticação copy-code)
+      summary: Gera e envia um código de verificação via WhatsApp (Meta Cloud API ou Evolution API v2)
       security:
         - serviceBearer: []
       requestBody:
@@ -105,7 +105,7 @@ paths:
             schema: { $ref: '#/components/schemas/SendWhatsAppRequest' }
       responses:
         '200':
-          description: Mensagem aceita pela Meta Graph API (não retorna o código)
+          description: Mensagem aceita pelo provedor WhatsApp (não retorna o código)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SendWhatsAppResponse' }
@@ -181,6 +181,27 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: Código não encontrado nesse serviço }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /webhooks/evolution:
+    post:
+      operationId: receiveEvolutionWebhook
+      summary: Recebe atualizações de status (messages.update) e conexão (connection.update) da Evolution API v2
+      parameters:
+        - name: X-Hedwig-Webhook-Secret
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: Evento processado ou ignorado
+        '401': { description: Segredo de webhook inválido }
+        '404': { description: Webhooks da Evolution não configurados }
+        '413': { description: Payload maior que 2 MiB }
         '503': { $ref: '#/components/responses/Unavailable' }
   /webhooks/whatsapp:
     get:
@@ -412,21 +433,22 @@ components:
     SendWhatsAppRequest:
       type: object
       additionalProperties: false
-      required: [owner, to, digits, template]
+      required: [owner, to]
       properties:
         owner: { type: string, minLength: 1, maxLength: 4096 }
         to: { type: string, pattern: '^\+[1-9][0-9]{1,14}$', description: 'Número E.164 (ex.: +5511999990001)' }
-        digits: { type: integer, minimum: 6, maximum: 15 }
+        digits: { type: integer, minimum: 6, maximum: 15, description: 'Opcional; padrão min_digits (6)' }
         expiration_seconds: { type: integer, minimum: 1, maximum: 2592000 }
-        template: { type: string }
-        locale: { type: string }
+        template: { type: string, description: 'Opcional; padrão "default"' }
+        locale: { type: string, description: 'Opcional; padrão do serviço ou HEDWIG_WHATSAPP_DEFAULT_LOCALE' }
     SendWhatsAppResponse:
       type: object
-      required: [service, owner, channel, delivery_id, sent, status, expires_at]
+      required: [service, owner, channel, provider, delivery_id, sent, status, expires_at]
       properties:
         service: { type: string }
         owner: { type: string }
         channel: { type: string, enum: [whatsapp] }
+        provider: { type: string, enum: [meta, evolution] }
         delivery_id: { type: string }
         sent: { type: boolean }
         status: { type: string, enum: [accepted] }
@@ -439,6 +461,7 @@ components:
         service: { type: string }
         owner: { type: string }
         channel: { type: string, enum: [whatsapp, email] }
+        provider: { type: string, enum: [meta, evolution, smtp] }
         template: { type: string }
         locale: { type: string }
         recipient_masked: { type: string }

@@ -105,6 +105,7 @@ export async function renderDeliveriesPage(container, initialQuery = {}) {
               <th>Delivery ID</th>
               <th>Service</th>
               <th>Channel</th>
+              <th>Provider</th>
               <th>Template</th>
               <th>Locale</th>
               <th>Recipient</th>
@@ -119,6 +120,7 @@ export async function renderDeliveriesPage(container, initialQuery = {}) {
                 <td class="mono">${escapeHTML(d.delivery_id)}</td>
                 <td>${escapeHTML(d.service)}</td>
                 <td>${escapeHTML(d.channel)}</td>
+                <td class="mono">${escapeHTML(d.provider || "—")}</td>
                 <td>${escapeHTML(d.template)}</td>
                 <td class="mono">${escapeHTML(d.locale)}</td>
                 <td class="mono">${escapeHTML(d.recipient_masked || "—")}</td>
@@ -175,6 +177,8 @@ export async function renderDeliveriesPage(container, initialQuery = {}) {
                   <div class="kv-val mono">${escapeHTML(d.owner)}</div>
                   <div class="kv-key">Channel</div>
                   <div class="kv-val">${escapeHTML(d.channel)}</div>
+                  <div class="kv-key">Provider</div>
+                  <div class="kv-val mono">${escapeHTML(d.provider || "—")}</div>
                   <div class="kv-key">Template / Locale</div>
                   <div class="kv-val mono">${escapeHTML(d.template)} / ${escapeHTML(d.locale)}</div>
                   <div class="kv-key">Recipient (masked)</div>

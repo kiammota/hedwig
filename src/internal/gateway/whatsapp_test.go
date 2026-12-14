@@ -20,6 +20,7 @@ import (
 
 	"codegen/internal/core"
 	"codegen/internal/delivery/catalog"
+	"codegen/internal/delivery/whatsapp/evolution"
 	"codegen/internal/gateway"
 	"codegen/internal/store/memory"
 )
@@ -30,9 +31,30 @@ const (
 )
 
 type fakeWhatsAppSender struct {
-	mu       sync.Mutex
-	requests []core.SendRequest
-	sendFn   func(context.Context, core.SendRequest) (core.SendResult, error)
+	mu         sync.Mutex
+	requests   []core.SendRequest
+	sendFn     func(context.Context, core.SendRequest) (core.SendResult, error)
+	provider   string
+	connDown   bool
+	connHealth *evolution.HealthCache
+}
+
+func (f *fakeWhatsAppSender) Channel() core.Channel {
+	return core.ChannelWhatsApp
+}
+
+func (f *fakeWhatsAppSender) Provider() string {
+	if f.provider != "" {
+		return f.provider
+	}
+	return "meta"
+}
+
+func (f *fakeWhatsAppSender) ConnectionDown() bool {
+	if f.connHealth != nil {
+		return f.connHealth.ConnectionDown()
+	}
+	return f.connDown
 }
 
 func (f *fakeWhatsAppSender) Send(ctx context.Context, req core.SendRequest) (core.SendResult, error) {
@@ -431,10 +453,10 @@ func TestWhatsAppWebhookVerifySignatureStatusAndReported(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	metricsBody := rec.Body.String()
 	for _, want := range []string{
-		`codegen_deliveries_total{channel="whatsapp",service="alpha",result="accepted"} 2`,
-		`codegen_delivery_status_total{channel="whatsapp",status="reported"} 1`,
-		`codegen_whatsapp_webhook_events_total{result="invalid_signature"} 1`,
-		`codegen_whatsapp_webhook_events_total{result="processed"} 3`,
+		`codegen_deliveries_total{channel="whatsapp",provider="meta",service="alpha",result="accepted"} 2`,
+		`codegen_delivery_status_total{channel="whatsapp",provider="meta",status="reported"} 1`,
+		`codegen_whatsapp_webhook_events_total{provider="meta",result="invalid_signature"} 1`,
+		`codegen_whatsapp_webhook_events_total{provider="meta",result="processed"} 3`,
 	} {
 		if !strings.Contains(metricsBody, want) {
 			t.Fatalf("metrics missing %q:\n%s", want, metricsBody)

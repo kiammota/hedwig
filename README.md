@@ -56,11 +56,12 @@ All responses are JSON (except `GET /webhooks/whatsapp` challenge and `GET /metr
 | `POST` | `/codegen/raw` | API key | Generate a code without storing it |
 | `POST` | `/codegen` | API key | Create or replace a stored code |
 | `POST` | `/codegen/send/email` | API key | Generate and send a code over SMTP |
-| `POST` | `/codegen/send/whatsapp` | API key | Generate and send a code over WhatsApp Cloud API |
+| `POST` | `/codegen/send/whatsapp` | API key | Generate and send a code over WhatsApp (`meta` or `evolution`); `{owner, to}` is enough |
 | `GET` | `/codegen/deliveries/{delivery_id}` | API key | Check delivery status |
 | `POST` | `/codegen/validate` | API key | Validate and consume a code |
 | `DELETE` | `/codegen/{owner}` | API key | Delete a code |
 | `GET`, `POST` | `/webhooks/whatsapp` | Meta HMAC | Verify webhook / receive Meta delivery events |
+| `POST` | `/webhooks/evolution` | Secret header | Receive Evolution API v2 `messages.update` and `connection.update` webhooks |
 | `GET`, `POST` | `/admin/services` | Admin | List or create services |
 | `POST` | `/admin/services/{service}/rotate-key` | Admin | Issue a new API key |
 | `DELETE` | `/admin/services/{service}` | Admin | Revoke a service |
@@ -109,12 +110,13 @@ max_expiration_seconds = 2592000
 max_body_bytes = 1048576
 send_cooldown_seconds = 60
 send_max_per_recipient_per_hour = 5
+evolution_max_per_minute = 30
 ```
 
 ### Observability & Metrics
 
 - Structured JSON logs (`slog`) to stdout.
-- `GET /metrics` exports Prometheus metrics using the `codegen_*` prefix (`codegen_http_requests_total`, `codegen_http_request_duration_seconds_*`, `codegen_deliveries_total`, `codegen_delivery_status_total`, `codegen_whatsapp_webhook_events_total`) to preserve existing dashboards.
+- `GET /metrics` exports Prometheus metrics using the `codegen_*` prefix (`codegen_http_requests_total`, `codegen_http_request_duration_seconds_*`, `codegen_deliveries_total`, `codegen_delivery_status_total`, `codegen_whatsapp_webhook_events_total`, `codegen_evolution_connection_up`) to preserve existing dashboards.
 - **Roadmap note**: Prometheus metric names will transition from `codegen_*` to `hedwig_*` in a future breaking release.
 
 ## Local development & testing
@@ -130,11 +132,57 @@ go test -race ./...
 
 Integration tests run against MongoDB when `HEDWIG_TEST_MONGODB_URI` is set. Live Meta Graph API tests run only with `-tags=live` and `HEDWIG_TEST_WHATSAPP_LIVE=1`.
 
-For local end-to-end WhatsApp testing without Meta credentials, use the `fakegraph` overlay:
+For local end-to-end WhatsApp testing without Meta or Evolution credentials, use the `fakegraph` + `fakeevolution` overlay:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 ```
+
+## WhatsApp Providers (Meta & Evolution API v2)
+
+Hedwig supports two WhatsApp providers behind the single `whatsapp` channel:
+
+| Provider | What it is | Setup | Message text | Status | Best for |
+|---|---|---|---|---|---|
+| `meta` | WhatsApp Business Platform Cloud API | Business account, approved template, token | Fixed by approved template | Official, supported by Meta | Production |
+| `evolution` | Self-hosted Evolution API v2 server | Running Evolution API v2, instance, **instance API key** | Plain text composed by Hedwig | **Unofficial** (WhatsApp Web protocol) | Development, internal tools, low volume |
+
+> **Honest risk notice:** Evolution API instances connected via QR code use the unofficial WhatsApp Web protocol, which violates Meta's Terms of Service and can lead to number restriction or bans. Keep `evolution_max_per_minute` conservative (default `30`), use a dedicated number for testing, and switch to `meta` for production.
+
+### One-request sending & installation defaults
+
+With `HEDWIG_WHATSAPP_ALLOW_DEFAULTS=true` (default), a service file is optional and a minimal request works out of the box:
+
+```bash
+curl -X POST http://localhost:3060/codegen/send/whatsapp \
+  -H "Authorization: Bearer $SERVICE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"owner":"user-123","to":"+5511999990001"}'
+```
+
+- **Evolution**: uses Hedwig's built-in verification message (`en` / `pt-BR`) and `HEDWIG_WHATSAPP_DEFAULT_LOCALE` (default `en`).
+- **Meta**: set `HEDWIG_WHATSAPP_META_DEFAULT_TEMPLATE` and `HEDWIG_WHATSAPP_META_DEFAULT_LANGUAGE` (default `en_US`) to allow minimal requests without per-service YAML files.
+- **Upgrade / strict mode**: set `HEDWIG_WHATSAPP_PROVIDER=meta` and `HEDWIG_WHATSAPP_ALLOW_DEFAULTS=false` to require explicit per-service templates.
+
+### Evolution API v2 quickstart
+
+Hedwig connects to an existing Evolution API v2 server (`POST /message/sendText/{instance}`) using the **per-instance API key** (`apikey` header) — never the global admin key:
+
+```bash
+export HEDWIG_EVOLUTION_URL=http://localhost:8080
+export HEDWIG_EVOLUTION_API_KEY=your-instance-api-key
+export HEDWIG_EVOLUTION_INSTANCE=my-instance
+export HEDWIG_EVOLUTION_WEBHOOK_SECRET=your-webhook-secret   # optional, enables POST /webhooks/evolution
+```
+
+Verify connectivity and send a test code (`000000`) without needing MongoDB:
+
+```bash
+./hedwig check --online
+./hedwig test-send --to +5511999990001
+```
+
+*Note on Evolution webhooks:* Different Evolution API v2.x releases accept either a flat `{enabled, url, events, headers}` or wrapped `{webhook: {enabled, url, events, headers}}` payload on `POST /webhook/set/{instance}`; include `X-Hedwig-Webhook-Secret: $HEDWIG_EVOLUTION_WEBHOOK_SECRET` in `headers` and subscribe to `MESSAGES_UPDATE` and `CONNECTION_UPDATE`.
 
 ## Web Console
 
@@ -168,21 +216,26 @@ Console authentication is **disabled by default** until both environment variabl
 ```text
 .
 ├── src/
-│   ├── main.go                          Wiring and subcommand dispatch (serve | check)
-│   ├── check.go                         Configuration and template validator
+│   ├── main.go                          Wiring and subcommand dispatch (serve | check | test-send)
+│   ├── check.go                         Configuration, template, and online provider validator
+│   ├── test_send.go                     Terminal test-send command (no MongoDB required)
 │   ├── internal/
 │   │   ├── core/                        Domain rules, ports, and use cases (stdlib only)
 │   │   ├── store/
 │   │   │   ├── mongo/                   MongoDB repository implementation
 │   │   │   └── memory/                  In-memory store for tests
 │   │   ├── delivery/
-│   │   │   ├── catalog/                 YAML template loader & validator
+│   │   │   ├── catalog/                 YAML template loader & validator + built-in defaults
 │   │   │   ├── email/                   SMTP sender
-│   │   │   └── whatsapp/                Meta Graph API client, error classifier, webhooks
+│   │   │   └── whatsapp/
+│   │   │       ├── meta/                Meta Graph API client, error classifier, webhooks
+│   │   │       └── evolution/           Evolution API v2 client, health poller, webhooks
 │   │   ├── gateway/                     HTTP router, auth, handlers, console API & embedded SPA
 │   │   ├── config/                      TOML limits, env aliases, OS config paths
 │   │   └── architecture_test.go         Import-layering enforcement test
-│   └── tools/fakegraph/                 Stdlib-only local Meta Graph API simulator
+│   └── tools/
+│       ├── fakegraph/                   Stdlib-only local Meta Graph API simulator
+│       └── fakeevolution/               Stdlib-only local Evolution API v2 simulator
 ├── docs/
 │   ├── kickstart.md                     Step-by-step local quickstart
 │   ├── console.md                       Web Console guide & security model

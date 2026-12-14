@@ -41,14 +41,32 @@ function showOneTimeKeyModal(title, serviceName, apiKey) {
   });
 }
 
-function getServiceChannels(templateSummary) {
-  if (!templateSummary || !Array.isArray(templateSummary.templates)) return [];
-  const channels = new Set();
-  for (const t of templateSummary.templates) {
-    if (Array.isArray(t.email) && t.email.length > 0) channels.add("email");
-    if (Array.isArray(t.whatsapp) && t.whatsapp.length > 0) channels.add("whatsapp");
+function getServiceChannels(templateSummary, waDiag) {
+  const badges = [];
+  let hasEmail = false;
+  let hasWhatsApp = false;
+  if (templateSummary && Array.isArray(templateSummary.templates)) {
+    for (const t of templateSummary.templates) {
+      if (Array.isArray(t.email) && t.email.length > 0) hasEmail = true;
+      if (Array.isArray(t.whatsapp) && t.whatsapp.length > 0) hasWhatsApp = true;
+    }
   }
-  return Array.from(channels);
+  if (hasEmail) {
+    badges.push({ label: "email (smtp)", usingDefault: false });
+  }
+  const provider = templateSummary?.whatsapp_provider || waDiag?.default_provider || "";
+  if (hasWhatsApp) {
+    badges.push({
+      label: provider ? `whatsapp (${provider})` : "whatsapp",
+      usingDefault: false,
+    });
+  } else if (waDiag?.allow_defaults && waDiag?.sending_enabled) {
+    badges.push({
+      label: provider ? `whatsapp (${provider})` : "whatsapp",
+      usingDefault: true,
+    });
+  }
+  return badges;
 }
 
 export async function renderServicesPage(container) {
@@ -56,10 +74,12 @@ export async function renderServicesPage(container) {
 
   let svcRes;
   let tmplRes = { services: [] };
+  let overviewRes = null;
   try {
-    [svcRes, tmplRes] = await Promise.all([
+    [svcRes, tmplRes, overviewRes] = await Promise.all([
       api.listServices(),
       api.templates().catch(() => ({ services: [] })),
+      api.overview().catch(() => null),
     ]);
   } catch (err) {
     container.innerHTML = renderError(err.message || "Failed to load services");
@@ -67,6 +87,7 @@ export async function renderServicesPage(container) {
   }
 
   const services = Array.isArray(svcRes?.services) ? svcRes.services : [];
+  const waDiag = overviewRes?.whatsapp || {};
   const tmplMap = new Map();
   for (const s of tmplRes?.services || []) {
     tmplMap.set(s.service, s);
@@ -94,14 +115,14 @@ export async function renderServicesPage(container) {
                     <th>Service</th>
                     <th>Description</th>
                     <th>Status</th>
-                    <th>Template Channels</th>
+                    <th>Channels &amp; Providers</th>
                     <th>Updated</th>
                     <th style="text-align:right;">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   ${services.map((svc) => {
-                    const channels = getServiceChannels(tmplMap.get(svc.service));
+                    const channels = getServiceChannels(tmplMap.get(svc.service), waDiag);
                     return `
                       <tr>
                         <td class="mono" style="font-weight:500;">${escapeHTML(svc.service)}</td>
@@ -110,7 +131,10 @@ export async function renderServicesPage(container) {
                         <td>
                           ${
                             channels.length > 0
-                              ? channels.map((c) => `<span class="badge badge-info" style="margin-right:4px;">${escapeHTML(c)}</span>`).join("")
+                              ? channels.map((c) => `
+                                  <span class="badge badge-info" style="margin-right:4px;">${escapeHTML(c.label)}</span>
+                                  ${c.usingDefault ? `<span style="color:var(--text-dim);font-size:11.5px;">using installation default message</span>` : ""}
+                                `).join("")
                               : `<span style="color:var(--text-dim);font-size:12px;">None</span>`
                           }
                         </td>
@@ -194,7 +218,7 @@ export async function renderServicesPage(container) {
     btn.addEventListener("click", () => {
       if (action === "details" && svc) {
         const tmplInfo = tmplMap.get(name);
-        const channels = getServiceChannels(tmplInfo);
+        const channels = getServiceChannels(tmplInfo, waDiag);
         openModal({
           title: `Service: ${name}`,
           bodyHTML: `
@@ -205,8 +229,8 @@ export async function renderServicesPage(container) {
               <div class="kv-val">${statusBadge(svc.active ? "active" : "revoked")}</div>
               <div class="kv-key">Description</div>
               <div class="kv-val">${escapeHTML(svc.description || "—")}</div>
-              <div class="kv-key">Template Channels</div>
-              <div class="kv-val">${channels.length ? channels.map((c) => escapeHTML(c)).join(", ") : "None"}</div>
+              <div class="kv-key">Channels &amp; Providers</div>
+              <div class="kv-val">${channels.length ? channels.map((c) => `${escapeHTML(c.label)}${c.usingDefault ? " (using installation default message)" : ""}`).join(", ") : "None"}</div>
               <div class="kv-key">Template Count</div>
               <div class="kv-val">${escapeHTML(tmplInfo?.templates?.length ?? 0)}</div>
               <div class="kv-key">Created At</div>

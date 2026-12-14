@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -117,14 +118,19 @@ func LoadSMTPFromEnv() (*SMTPSettings, []EnvWarning, error) {
 
 // WhatsAppSettings holds parsed WhatsApp environment variables.
 type WhatsAppSettings struct {
-	AccessToken   string
-	PhoneNumberID string
-	AppSecret     string
-	VerifyToken   string
-	WABAID        string
-	APIVersion    string
-	APIBaseURL    string
-	Timeout       time.Duration
+	AccessToken                   string
+	PhoneNumberID                 string
+	AppSecret                     string
+	VerifyToken                   string
+	WABAID                        string
+	APIVersion                    string
+	APIBaseURL                    string
+	Timeout                       time.Duration
+	AllowDefaults                 bool
+	MetaDefaultTemplate           string
+	MetaDefaultLanguage           string
+	MetaDefaultCodeExpirationMins int
+	DefaultLocale                 string
 }
 
 // SendingEnabled reports whether outbound WhatsApp sending is configured.
@@ -179,15 +185,50 @@ func LoadWhatsAppFromEnv() (*WhatsAppSettings, error) {
 		timeoutSec = t
 	}
 
+	allowDefaults := true
+	if rawAllow := strings.TrimSpace(os.Getenv("HEDWIG_WHATSAPP_ALLOW_DEFAULTS")); rawAllow != "" {
+		b, err := strconv.ParseBool(rawAllow)
+		if err != nil {
+			return nil, errors.New("HEDWIG_WHATSAPP_ALLOW_DEFAULTS must be true or false")
+		}
+		allowDefaults = b
+	}
+
+	metaDefTmpl := strings.TrimSpace(os.Getenv("HEDWIG_WHATSAPP_META_DEFAULT_TEMPLATE"))
+	metaDefLang := strings.TrimSpace(os.Getenv("HEDWIG_WHATSAPP_META_DEFAULT_LANGUAGE"))
+	if metaDefLang == "" {
+		metaDefLang = "en_US"
+	}
+	metaDefExp := 0
+	if rawExp := strings.TrimSpace(os.Getenv("HEDWIG_WHATSAPP_META_DEFAULT_CODE_EXPIRATION_MINUTES")); rawExp != "" {
+		exp, err := strconv.Atoi(rawExp)
+		if err != nil || exp < 1 {
+			return nil, errors.New("HEDWIG_WHATSAPP_META_DEFAULT_CODE_EXPIRATION_MINUTES must be a positive integer")
+		}
+		metaDefExp = exp
+	}
+
+	defLocale := strings.TrimSpace(os.Getenv("HEDWIG_DEFAULT_LOCALE"))
+	if defLocale == "" {
+		defLocale = "en"
+	} else if !core.LocaleTagPattern.MatchString(defLocale) {
+		return nil, errors.New("HEDWIG_DEFAULT_LOCALE must be a valid locale tag")
+	}
+
 	return &WhatsAppSettings{
-		AccessToken:   token,
-		PhoneNumberID: phoneID,
-		AppSecret:     appSecret,
-		VerifyToken:   verifyToken,
-		WABAID:        wabaID,
-		APIVersion:    apiVersion,
-		APIBaseURL:    strings.TrimRight(apiBaseURL, "/"),
-		Timeout:       time.Duration(timeoutSec) * time.Second,
+		AccessToken:                   token,
+		PhoneNumberID:                 phoneID,
+		AppSecret:                     appSecret,
+		VerifyToken:                   verifyToken,
+		WABAID:                        wabaID,
+		APIVersion:                    apiVersion,
+		APIBaseURL:                    strings.TrimRight(apiBaseURL, "/"),
+		Timeout:                       time.Duration(timeoutSec) * time.Second,
+		AllowDefaults:                 allowDefaults,
+		MetaDefaultTemplate:           metaDefTmpl,
+		MetaDefaultLanguage:           metaDefLang,
+		MetaDefaultCodeExpirationMins: metaDefExp,
+		DefaultLocale:                 defLocale,
 	}, nil
 }
 
@@ -222,4 +263,137 @@ func LoadConsoleFromEnv() (*ConsoleSettings, error) {
 		return nil, errors.New("HEDWIG_CONSOLE_USERNAME and HEDWIG_CONSOLE_PASSWORD must both be set together")
 	}
 	return &ConsoleSettings{Username: u, Password: p}, nil
+}
+
+var evolutionInstancePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
+
+// EvolutionSettings holds parsed Evolution API v2 environment variables.
+type EvolutionSettings struct {
+	URL           string
+	APIKey        string
+	Instance      string
+	WebhookSecret string
+	Timeout       time.Duration
+	DelayMS       int
+}
+
+// Enabled reports whether outbound Evolution API sending is configured.
+func (e *EvolutionSettings) Enabled() bool {
+	return e != nil && e.URL != "" && e.APIKey != "" && e.Instance != ""
+}
+
+// WebhooksEnabled reports whether Evolution webhook authentication is configured.
+func (e *EvolutionSettings) WebhooksEnabled() bool {
+	return e != nil && e.WebhookSecret != ""
+}
+
+// LoadEvolutionFromEnv reads and validates HEDWIG_EVOLUTION_* environment variables.
+func LoadEvolutionFromEnv() (*EvolutionSettings, error) {
+	rawURL := strings.TrimSpace(os.Getenv("HEDWIG_EVOLUTION_URL"))
+	apiKey := strings.TrimSpace(os.Getenv("HEDWIG_EVOLUTION_API_KEY"))
+	instance := strings.TrimSpace(os.Getenv("HEDWIG_EVOLUTION_INSTANCE"))
+
+	setCount := 0
+	for _, v := range []string{rawURL, apiKey, instance} {
+		if v != "" {
+			setCount++
+		}
+	}
+	if setCount > 0 && setCount < 3 {
+		return nil, errors.New("HEDWIG_EVOLUTION_URL, HEDWIG_EVOLUTION_API_KEY, and HEDWIG_EVOLUTION_INSTANCE must all be set together")
+	}
+
+	var parsedURL string
+	if rawURL != "" {
+		u, err := url.Parse(rawURL)
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			return nil, errors.New("HEDWIG_EVOLUTION_URL must be a valid URL")
+		}
+		if u.Scheme != "https" && (u.Scheme != "http" || !isAllowedEvolutionHTTPHost(u.Hostname())) {
+			return nil, errors.New("HEDWIG_EVOLUTION_URL must use https unless the host is loopback, private IP, or single-label hostname")
+		}
+		parsedURL = strings.TrimRight(rawURL, "/")
+	}
+
+	if instance != "" && !evolutionInstancePattern.MatchString(instance) {
+		return nil, errors.New("HEDWIG_EVOLUTION_INSTANCE must match ^[A-Za-z0-9_.-]{1,100}$")
+	}
+
+	webhookSecret := strings.TrimSpace(os.Getenv("HEDWIG_EVOLUTION_WEBHOOK_SECRET"))
+
+	timeoutSec := 5
+	if rawTimeout := strings.TrimSpace(os.Getenv("HEDWIG_EVOLUTION_TIMEOUT_SECONDS")); rawTimeout != "" {
+		t, err := strconv.Atoi(rawTimeout)
+		if err != nil || t < 1 || t > 8 {
+			return nil, errors.New("HEDWIG_EVOLUTION_TIMEOUT_SECONDS must be between 1 and 8")
+		}
+		timeoutSec = t
+	}
+
+	delayMS := 0
+	if rawDelay := strings.TrimSpace(os.Getenv("HEDWIG_EVOLUTION_DELAY_MS")); rawDelay != "" {
+		d, err := strconv.Atoi(rawDelay)
+		if err != nil || d < 0 {
+			return nil, errors.New("HEDWIG_EVOLUTION_DELAY_MS must be >= 0")
+		}
+		delayMS = d
+	}
+
+	return &EvolutionSettings{
+		URL:           parsedURL,
+		APIKey:        apiKey,
+		Instance:      instance,
+		WebhookSecret: webhookSecret,
+		Timeout:       time.Duration(timeoutSec) * time.Second,
+		DelayMS:       delayMS,
+	}, nil
+}
+
+func isAllowedEvolutionHTTPHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	if isLoopbackHost(host) {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsPrivate()
+	}
+	return !strings.Contains(host, ".")
+}
+
+// ResolveWhatsAppProvider resolves the installation-default WhatsApp provider ("meta", "evolution", or "")
+// and its source ("env", "auto", or "none").
+func ResolveWhatsAppProvider(waCfg *WhatsAppSettings, evoCfg *EvolutionSettings) (provider, source string, err error) {
+	explicit := strings.ToLower(strings.TrimSpace(os.Getenv("HEDWIG_WHATSAPP_PROVIDER")))
+	metaOK := waCfg != nil && waCfg.SendingEnabled()
+	evoOK := evoCfg != nil && evoCfg.Enabled()
+
+	if explicit != "" {
+		switch explicit {
+		case "meta":
+			if !metaOK {
+				return "", "env", errors.New("HEDWIG_WHATSAPP_PROVIDER=meta requires HEDWIG_WHATSAPP_ACCESS_TOKEN and HEDWIG_WHATSAPP_PHONE_NUMBER_ID")
+			}
+			return "meta", "env", nil
+		case "evolution":
+			if !evoOK {
+				return "", "env", errors.New("HEDWIG_WHATSAPP_PROVIDER=evolution requires HEDWIG_EVOLUTION_URL, HEDWIG_EVOLUTION_API_KEY, and HEDWIG_EVOLUTION_INSTANCE")
+			}
+			return "evolution", "env", nil
+		default:
+			return "", "env", errors.New("HEDWIG_WHATSAPP_PROVIDER must be meta or evolution")
+		}
+	}
+
+	switch {
+	case metaOK && evoOK:
+		return "", "", errors.New("both meta and evolution WhatsApp providers are configured; set HEDWIG_WHATSAPP_PROVIDER to meta or evolution")
+	case metaOK:
+		return "meta", "auto", nil
+	case evoOK:
+		return "evolution", "auto", nil
+	default:
+		return "", "none", nil
+	}
 }

@@ -29,6 +29,7 @@ type RateLimiter interface {
 	AcquireSendSlot(ctx context.Context, key string, now time.Time, cooldown time.Duration) (bool, time.Duration, error)
 	ReleaseSendSlot(ctx context.Context, key string, now time.Time) error
 	AllowRecipient(ctx context.Context, key string, now time.Time, window time.Duration, max int) (bool, error)
+	AllowFixedWindow(ctx context.Context, key string, now time.Time, window time.Duration, max int) (bool, time.Duration, error)
 }
 
 // DeliveryFilter filters and paginates deliveries for administrative inspection.
@@ -98,6 +99,8 @@ type SendResult struct {
 
 // Sender delivers a verification code over a specific channel.
 type Sender interface {
+	Channel() Channel
+	Provider() string
 	Send(ctx context.Context, req SendRequest) (SendResult, error)
 }
 
@@ -109,9 +112,13 @@ type EmailTemplate interface {
 
 // WhatsAppTemplate represents a resolved WhatsApp authentication template.
 type WhatsAppTemplate struct {
+	Provider              string
+	ServiceLabel          string
 	TemplateName          string
 	Language              string
 	CodeExpirationMinutes int // 0 means not declared
+	Text                  string
+	UsingDefault          bool
 }
 
 // TemplateResolver resolves service templates by channel and locale.
@@ -122,9 +129,11 @@ type TemplateResolver interface {
 
 // ServiceTemplateSummary describes a service's loaded templates without exposing secrets.
 type ServiceTemplateSummary struct {
-	Service       string            `json:"service"`
-	DefaultLocale string            `json:"default_locale"`
-	Templates     []TemplateSummary `json:"templates"`
+	Service          string            `json:"service"`
+	DisplayName      string            `json:"display_name,omitempty"`
+	DefaultLocale    string            `json:"default_locale"`
+	WhatsAppProvider string            `json:"whatsapp_provider,omitempty"`
+	Templates        []TemplateSummary `json:"templates"`
 }
 
 // TemplateSummary describes a single template purpose and its configured locales.
@@ -143,9 +152,10 @@ type EmailLocaleSummary struct {
 // WhatsAppLocaleSummary describes a WhatsApp authentication template locale entry.
 type WhatsAppLocaleSummary struct {
 	Locale                string `json:"locale"`
-	TemplateName          string `json:"template_name"`
-	Language              string `json:"language"`
+	TemplateName          string `json:"template_name,omitempty"`
+	Language              string `json:"language,omitempty"`
 	CodeExpirationMinutes int    `json:"code_expiration_minutes,omitempty"`
+	HasText               bool   `json:"has_text,omitempty"`
 }
 
 // CatalogInspector provides read-only template inspection and dry-run YAML validation.

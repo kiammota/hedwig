@@ -216,6 +216,25 @@ func (m *Store) AllowRecipient(_ context.Context, key string, _ time.Time, _ tim
 	return m.recipients[key] <= max, nil
 }
 
+func (m *Store) AllowFixedWindow(_ context.Context, key string, now time.Time, window time.Duration, max int) (bool, time.Duration, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if window <= 0 {
+		window = time.Minute
+	}
+	bucketStart := now.Truncate(window)
+	bucketKey := fmt.Sprintf("%s:%d", key, bucketStart.Unix())
+	m.recipients[bucketKey]++
+	if m.recipients[bucketKey] <= max {
+		return true, 0, nil
+	}
+	retryAfter := bucketStart.Add(window).Sub(now)
+	if retryAfter < time.Second {
+		retryAfter = time.Second
+	}
+	return false, retryAfter, nil
+}
+
 func (m *Store) CreateDelivery(_ context.Context, d core.Delivery) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

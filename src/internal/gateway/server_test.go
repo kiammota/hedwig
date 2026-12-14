@@ -337,11 +337,27 @@ func TestNoSensitiveFieldsInServiceListing(t *testing.T) {
 }
 
 type fakeSender struct {
-	mu   sync.Mutex
-	sent []core.SendRequest
-	err  error
-	hook func()
-	res  core.SendResult
+	mu       sync.Mutex
+	sent     []core.SendRequest
+	err      error
+	hook     func()
+	res      core.SendResult
+	channel  core.Channel
+	provider string
+}
+
+func (f *fakeSender) Channel() core.Channel {
+	if f.channel != "" {
+		return f.channel
+	}
+	return core.ChannelEmail
+}
+
+func (f *fakeSender) Provider() string {
+	if f.provider != "" {
+		return f.provider
+	}
+	return "smtp"
 }
 
 func (f *fakeSender) Send(_ context.Context, req core.SendRequest) (core.SendResult, error) {
@@ -648,7 +664,7 @@ func TestSendEmailLogsMaskAddressAndOmitCodeAndMetricsRouteIsConstant(t *testing
 	if !strings.Contains(metricsBody, `route="POST /codegen/send/email"`) {
 		t.Fatalf("missing constant route label in metrics:\n%s", metricsBody)
 	}
-	if !strings.Contains(metricsBody, `codegen_deliveries_total{channel="email",service="alpha",result="sent"} 1`) {
+	if !strings.Contains(metricsBody, `codegen_deliveries_total{channel="email",provider="smtp",service="alpha",result="sent"} 1`) {
 		t.Fatalf("missing delivery counter in metrics:\n%s", metricsBody)
 	}
 

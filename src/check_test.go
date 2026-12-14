@@ -29,6 +29,13 @@ func clearHedwigAndCodegenEnv(t *testing.T) {
 		"HEDWIG_WHATSAPP_APP_SECRET",
 		"HEDWIG_WHATSAPP_WEBHOOK_VERIFY_TOKEN",
 		"HEDWIG_WHATSAPP_API_BASE_URL",
+		"HEDWIG_WHATSAPP_PROVIDER",
+		"HEDWIG_WHATSAPP_META_DEFAULT_TEMPLATE",
+		"HEDWIG_WHATSAPP_META_DEFAULT_LANGUAGE",
+		"HEDWIG_EVOLUTION_URL",
+		"HEDWIG_EVOLUTION_API_KEY",
+		"HEDWIG_EVOLUTION_INSTANCE",
+		"HEDWIG_EVOLUTION_WEBHOOK_SECRET",
 	} {
 		t.Setenv(key, "")
 	}
@@ -138,7 +145,45 @@ templates:
 	if err != nil {
 		t.Fatalf("runCheck --online failed: %v\n%s", err, report)
 	}
-	if !strings.Contains(report, "whatsapp online: ok") || !strings.Contains(report, "ttl=300s") {
+	if !strings.Contains(report, "whatsapp meta online: ok") || !strings.Contains(report, "ttl=300s") {
 		t.Fatalf("unexpected online report:\n%s", report)
+	}
+}
+
+func TestRunCheckEvolutionOnline(t *testing.T) {
+	clearHedwigAndCodegenEnv(t)
+	state := "open"
+	evo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/instance/connectionState/hedwig-dev" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"instance":{"instanceName":"hedwig-dev","state":"` + state + `"}}`))
+	}))
+	defer evo.Close()
+
+	t.Setenv("HEDWIG_CONFIG", filepath.Join(t.TempDir(), "hedwig.toml"))
+	t.Setenv("HEDWIG_TEMPLATES_DIR", t.TempDir())
+	t.Setenv("HEDWIG_EVOLUTION_URL", evo.URL)
+	t.Setenv("HEDWIG_EVOLUTION_API_KEY", "evo-secret-key")
+	t.Setenv("HEDWIG_EVOLUTION_INSTANCE", "hedwig-dev")
+
+	report, err := runCheck([]string{"--online"})
+	if err != nil {
+		t.Fatalf("runCheck Evolution --online failed: %v\n%s", err, report)
+	}
+	if !strings.Contains(report, "whatsapp: provider=evolution (source=auto)") ||
+		!strings.Contains(report, "unofficial connection") ||
+		!strings.Contains(report, "whatsapp evolution online: ok (state=open)") {
+		t.Fatalf("unexpected report:\n%s", report)
+	}
+	if strings.Contains(report, "evo-secret-key") || strings.Contains(report, "hedwig-dev") {
+		t.Fatalf("report leaked secret or instance name:\n%s", report)
+	}
+
+	state = "close"
+	if _, err := runCheck([]string{"--online"}); err == nil {
+		t.Fatal("expected error when Evolution connection state is close")
 	}
 }

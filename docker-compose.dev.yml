@@ -21,6 +21,29 @@ services:
       timeout: 3s
       retries: 10
 
+  fakeevolution:
+    image: golang:1.26-alpine
+    container_name: hedwig-fakeevolution
+    restart: unless-stopped
+    working_dir: /src
+    ports:
+      - "127.0.0.1:8089:8089"
+    environment:
+      GOCACHE: /tmp/gocache
+      FAKEEVOLUTION_ADDR: ":8089"
+      FAKEEVOLUTION_API_KEY: "dev-fake-evo-key"
+      FAKEEVOLUTION_INSTANCE: "hedwig-dev"
+      FAKEEVOLUTION_WEBHOOK_URL: "http://hedwig-api:3060/webhooks/evolution"
+      FAKEEVOLUTION_WEBHOOK_SECRET: "dev-fake-evo-webhook-secret"
+    volumes:
+      - ./src:/src:ro
+    command: ["go", "run", "./tools/fakeevolution"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8089/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   hedwig-api:
     environment:
       HEDWIG_WHATSAPP_ACCESS_TOKEN: "dev-fake-token"
@@ -29,6 +52,14 @@ services:
       HEDWIG_WHATSAPP_APP_SECRET: "dev-fake-app-secret"
       HEDWIG_WHATSAPP_WEBHOOK_VERIFY_TOKEN: "dev-verify-token"
       HEDWIG_WHATSAPP_API_BASE_URL: "http://fakegraph:8088"
+      HEDWIG_EVOLUTION_URL: "http://fakeevolution:8089"
+      HEDWIG_EVOLUTION_API_KEY: "dev-fake-evo-key"
+      HEDWIG_EVOLUTION_INSTANCE: "hedwig-dev"
+      HEDWIG_EVOLUTION_WEBHOOK_SECRET: "dev-fake-evo-webhook-secret"
+      HEDWIG_WHATSAPP_PROVIDER: "${HEDWIG_WHATSAPP_PROVIDER:-evolution}"
+      HEDWIG_WHATSAPP_ALLOW_DEFAULTS: "${HEDWIG_WHATSAPP_ALLOW_DEFAULTS:-true}"
     depends_on:
       fakegraph:
+        condition: service_healthy
+      fakeevolution:
         condition: service_healthy

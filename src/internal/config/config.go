@@ -53,6 +53,9 @@ func (c Config) Validate() error {
 	if l.SendMaxPerRecipientPerHour < 1 {
 		return errors.New("limits.send_max_per_recipient_per_hour must be >= 1")
 	}
+	if l.EvolutionMaxPerMinute < 1 || l.EvolutionMaxPerMinute > 600 {
+		return errors.New("limits.evolution_max_per_minute must be between 1 and 600")
+	}
 	return nil
 }
 
@@ -204,6 +207,7 @@ max_expiration_seconds = %d
 max_body_bytes = %d
 send_cooldown_seconds = %d
 send_max_per_recipient_per_hour = %d
+evolution_max_per_minute = %d
 `,
 		l.MaxDigits,
 		l.MinDigits,
@@ -214,6 +218,7 @@ send_max_per_recipient_per_hour = %d
 		l.MaxBodyBytes,
 		l.SendCooldownSeconds,
 		l.SendMaxPerRecipientPerHour,
+		l.EvolutionMaxPerMinute,
 	)
 }
 
@@ -279,6 +284,8 @@ func ParseTOML(data []byte) (Config, error) {
 			cfg.Limits.SendCooldownSeconds = int(val)
 		case "send_max_per_recipient_per_hour":
 			cfg.Limits.SendMaxPerRecipientPerHour = int(val)
+		case "evolution_max_per_minute":
+			cfg.Limits.EvolutionMaxPerMinute = int(val)
 		default:
 			return Config{}, fmt.Errorf("line %d: unknown key %q", lineNum, key)
 		}

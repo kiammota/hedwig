@@ -1,0 +1,15 @@
+meta {
+  name: FakeEvolution list messages
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{fakeEvolutionUrl}}/_fake/messages
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+}

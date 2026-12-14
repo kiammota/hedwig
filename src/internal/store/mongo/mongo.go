@@ -3,6 +3,7 @@ package mongo
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -281,6 +282,37 @@ func (s *Store) AllowRecipient(ctx context.Context, key string, now time.Time, w
 		return false, err
 	}
 	return doc.Count <= max, nil
+}
+
+func (s *Store) AllowFixedWindow(ctx context.Context, key string, now time.Time, window time.Duration, max int) (bool, time.Duration, error) {
+	if window <= 0 {
+		window = time.Minute
+	}
+	bucketStart := now.Truncate(window)
+	bucketKey := fmt.Sprintf("%s:%d", key, bucketStart.Unix())
+	var doc struct {
+		Count int `bson:"count"`
+	}
+	err := s.limits.FindOneAndUpdate(
+		ctx,
+		bson.D{{Key: "_id", Value: bucketKey}},
+		bson.D{
+			{Key: "$inc", Value: bson.D{{Key: "count", Value: 1}}},
+			{Key: "$setOnInsert", Value: bson.D{{Key: "expires_at", Value: bucketStart.Add(window + time.Hour)}}},
+		},
+		options.FindOneAndUpdate().SetUpsert(true).SetReturnDocument(options.After),
+	).Decode(&doc)
+	if err != nil {
+		return false, 0, err
+	}
+	if doc.Count <= max {
+		return true, 0, nil
+	}
+	retryAfter := bucketStart.Add(window).Sub(now)
+	if retryAfter < time.Second {
+		retryAfter = time.Second
+	}
+	return false, retryAfter, nil
 }
 
 func (s *Store) CreateDelivery(ctx context.Context, d core.Delivery) error {

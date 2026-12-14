@@ -157,8 +157,24 @@ func (s stubTemplateResolver) ResolveWhatsApp(string, string, string) (core.What
 }
 
 type stubSender struct {
-	res core.SendResult
-	err error
+	channel  core.Channel
+	provider string
+	res      core.SendResult
+	err      error
+}
+
+func (s stubSender) Channel() core.Channel {
+	if s.channel != "" {
+		return s.channel
+	}
+	return core.ChannelWhatsApp
+}
+
+func (s stubSender) Provider() string {
+	if s.provider != "" {
+		return s.provider
+	}
+	return "meta"
 }
 
 func (s stubSender) Send(context.Context, core.SendRequest) (core.SendResult, error) {
@@ -170,7 +186,7 @@ func TestDeliveriesWhatsAppUseCases(t *testing.T) {
 	st := memory.New()
 	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	res := stubTemplateResolver{
-		wa:  core.WhatsAppTemplate{TemplateName: "auth_en", Language: "en_US", CodeExpirationMinutes: 5},
+		wa:  core.WhatsAppTemplate{Provider: "meta", TemplateName: "auth_en", Language: "en_US", CodeExpirationMinutes: 5},
 		loc: "en-US",
 	}
 	uc := core.NewDeliveries(st, st, st, res, nil, stubSender{res: core.SendResult{ProviderMessageID: "wamid.core.1"}}, core.DefaultLimits(), func() time.Time { return now })

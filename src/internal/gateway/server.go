@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"codegen/internal/core"
+	"codegen/internal/delivery/whatsapp/evolution"
 )
 
 const (
@@ -31,8 +32,12 @@ type serverOptions struct {
 	templates        core.TemplateResolver
 	emailSender      core.Sender
 	waSender         core.Sender
+	evoSender        core.Sender
 	waAppSecret      string
 	waVerifyToken    string
+	evoWebhookSecret string
+	evoInstance      string
+	evoHealth        *evolution.HealthCache
 	now              func() time.Time
 	catalogInspector core.CatalogInspector
 	consoleUsername  string
@@ -70,9 +75,14 @@ func WithEmailSender(s core.Sender) Option {
 	return func(o *serverOptions) { o.emailSender = s }
 }
 
-// WithWhatsAppSender sets the outbound WhatsApp sender.
+// WithWhatsAppSender sets the outbound Meta WhatsApp sender.
 func WithWhatsAppSender(s core.Sender) Option {
 	return func(o *serverOptions) { o.waSender = s }
+}
+
+// WithEvolutionSender sets the outbound Evolution API WhatsApp sender.
+func WithEvolutionSender(s core.Sender) Option {
+	return func(o *serverOptions) { o.evoSender = s }
 }
 
 // WithWhatsAppWebhooks enables Meta webhook verification and signature checking.
@@ -80,6 +90,21 @@ func WithWhatsAppWebhooks(appSecret, verifyToken string) Option {
 	return func(o *serverOptions) {
 		o.waAppSecret = appSecret
 		o.waVerifyToken = verifyToken
+	}
+}
+
+// WithEvolutionWebhooks enables Evolution API webhook secret checking and instance filtering.
+func WithEvolutionWebhooks(secret, expectedInstance string) Option {
+	return func(o *serverOptions) {
+		o.evoWebhookSecret = secret
+		o.evoInstance = expectedInstance
+	}
+}
+
+// WithEvolutionHealth attaches the Evolution health cache to the gateway and metrics.
+func WithEvolutionHealth(h *evolution.HealthCache) Option {
+	return func(o *serverOptions) {
+		o.evoHealth = h
 	}
 }
 
@@ -96,6 +121,9 @@ type server struct {
 	adminToken       string
 	waAppSecret      string
 	waVerifyToken    string
+	evoWebhookSecret string
+	evoInstance      string
+	evoHealth        *evolution.HealthCache
 	now              func() time.Time
 	metrics          *requestMetrics
 	catalogInspector core.CatalogInspector
@@ -115,16 +143,27 @@ func NewServer(store core.Store, limits core.Limits, adminToken string, opts ...
 		cfg.now = time.Now
 	}
 
+	deliveries := core.NewDeliveries(store, store, store, cfg.templates, cfg.emailSender, cfg.waSender, limits, cfg.now)
+	if cfg.evoSender != nil {
+		deliveries.RegisterSender(cfg.evoSender)
+	}
+
+	metrics := newRequestMetrics()
+	metrics.evoHealth = cfg.evoHealth
+
 	s := &server{
 		codes:            core.NewCodes(store, limits, cfg.now),
 		services:         core.NewServices(store, cfg.now),
-		deliveries:       core.NewDeliveries(store, store, store, cfg.templates, cfg.emailSender, cfg.waSender, limits, cfg.now),
+		deliveries:       deliveries,
 		limits:           limits,
 		adminToken:       adminToken,
 		waAppSecret:      cfg.waAppSecret,
 		waVerifyToken:    cfg.waVerifyToken,
+		evoWebhookSecret: cfg.evoWebhookSecret,
+		evoInstance:      cfg.evoInstance,
+		evoHealth:        cfg.evoHealth,
 		now:              cfg.now,
-		metrics:          newRequestMetrics(),
+		metrics:          metrics,
 		catalogInspector: cfg.catalogInspector,
 		consoleSessions:  newConsoleSessionManager(cfg.consoleUsername, cfg.consolePassword, cfg.now),
 		consoleDiag:      cfg.consoleDiag,
@@ -146,6 +185,7 @@ func NewServer(store core.Store, limits core.Limits, adminToken string, opts ...
 	mux.HandleFunc("DELETE /admin/services/{service}", s.revokeService)
 	mux.HandleFunc("GET /webhooks/whatsapp", s.whatsappWebhookVerify)
 	mux.HandleFunc("POST /webhooks/whatsapp", s.whatsappWebhookReceive)
+	mux.HandleFunc("POST /webhooks/evolution", s.evolutionWebhookReceive)
 	mux.HandleFunc("POST /console/api/login", s.consoleLogin)
 	mux.HandleFunc("POST /console/api/logout", s.consoleLogout)
 	mux.HandleFunc("GET /console/api/session", s.consoleSessionStatus)
@@ -177,9 +217,10 @@ func secureEqual(a, b string) bool {
 
 func (s *server) withAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Public health check, Meta webhook endpoints, console static assets, and console login bypass bearer auth.
+		// Public health check, webhook endpoints, console static assets, and console login bypass bearer auth.
 		if (r.Method == http.MethodGet && (r.URL.Path == "/codegen" || r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/assets/"))) ||
 			r.URL.Path == "/webhooks/whatsapp" ||
+			r.URL.Path == "/webhooks/evolution" ||
 			(r.Method == http.MethodPost && r.URL.Path == "/console/api/login") {
 			next.ServeHTTP(w, r)
 			return
@@ -302,9 +343,6 @@ func (s *server) create(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		slog.Error("code creation failed", "operation", "create", "service", service, "error", err)
-		if errors.Is(err, core.ErrStorageUnavailable) || strings.Contains(err.Error(), "code") {
-			// Distinguish CSPRNG failure vs storage failure cleanly:
-		}
 		writeError(w, http.StatusServiceUnavailable, "storage unavailable")
 		return
 	}
@@ -383,7 +421,7 @@ func (s *server) sendEmail(w http.ResponseWriter, r *http.Request) {
 		s.handleEmailError(w, out, err, start)
 		return
 	}
-	s.metrics.recordDelivery("email", out.Service, "sent")
+	s.metrics.recordDelivery("email", "smtp", out.Service, "sent")
 	slog.Info("email delivery", "service", out.Service, "template", out.Template, "locale", out.Locale, "to", out.MaskedTo, "result", "sent", "duration_ms", float64(time.Since(start).Microseconds())/1000)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"service":    out.Service,
@@ -419,7 +457,7 @@ func (s *server) handleEmailError(w http.ResponseWriter, out core.SendEmailOutpu
 			retrySec = 1
 		}
 		w.Header().Set("Retry-After", strconv.Itoa(retrySec))
-		s.metrics.recordDelivery("email", out.Service, "limited")
+		s.metrics.recordDelivery("email", "smtp", out.Service, "limited")
 		slog.Info("email delivery", "service", out.Service, "template", out.Template, "locale", out.Locale, "to", out.MaskedTo, "result", "limited", "duration_ms", float64(time.Since(start).Microseconds())/1000)
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": rlErr.Message, "retry_after_seconds": retrySec})
 		return
@@ -429,7 +467,7 @@ func (s *server) handleEmailError(w http.ResponseWriter, out core.SendEmailOutpu
 		writeError(w, http.StatusServiceUnavailable, "storage unavailable")
 		return
 	}
-	s.metrics.recordDelivery("email", out.Service, "failed")
+	s.metrics.recordDelivery("email", "smtp", out.Service, "failed")
 	slog.Error("email delivery failed", "service", out.Service, "template", out.Template, "locale", out.Locale, "to", out.MaskedTo, "result", "failed", "duration_ms", float64(time.Since(start).Microseconds())/1000, "error", err)
 	writeJSON(w, http.StatusBadGateway, map[string]any{
 		"service": out.Service,
@@ -468,13 +506,18 @@ func (s *server) sendWhatsApp(w http.ResponseWriter, r *http.Request) {
 		s.handleWhatsAppError(w, out, err, start)
 		return
 	}
-	s.metrics.recordDelivery("whatsapp", out.Service, "accepted")
-	s.metrics.recordDeliveryStatus("whatsapp", string(core.StatusAccepted))
+	provider := out.Provider
+	if provider == "" {
+		provider = "unknown"
+	}
+	s.metrics.recordDelivery("whatsapp", provider, out.Service, "accepted")
+	s.metrics.recordDeliveryStatus("whatsapp", provider, string(core.StatusAccepted))
 	slog.Info("whatsapp delivery",
 		"service", out.Service,
 		"template", out.Template,
 		"locale", out.Locale,
 		"channel", "whatsapp",
+		"provider", provider,
 		"delivery_id", out.DeliveryID,
 		"to", out.MaskedTo,
 		"result", "accepted",
@@ -484,6 +527,7 @@ func (s *server) sendWhatsApp(w http.ResponseWriter, r *http.Request) {
 		"service":     out.Service,
 		"owner":       out.Owner,
 		"channel":     "whatsapp",
+		"provider":    provider,
 		"delivery_id": out.DeliveryID,
 		"sent":        true,
 		"status":      out.Status,
@@ -492,6 +536,10 @@ func (s *server) sendWhatsApp(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleWhatsAppError(w http.ResponseWriter, out core.SendWhatsAppOutput, err error, start time.Time) {
+	provider := out.Provider
+	if provider == "" {
+		provider = "unknown"
+	}
 	if errors.Is(err, core.ErrNotConfigured) {
 		writeError(w, http.StatusServiceUnavailable, "whatsapp delivery not configured")
 		return
@@ -502,11 +550,37 @@ func (s *server) handleWhatsAppError(w http.ResponseWriter, out core.SendWhatsAp
 		return
 	}
 	if errors.Is(err, core.ErrTemplateNotFound) {
+		slog.Warn("whatsapp template not found",
+			"service", out.Service,
+			"provider", provider,
+			"hint", "if using Meta installation defaults, set HEDWIG_WHATSAPP_META_DEFAULT_TEMPLATE and HEDWIG_WHATSAPP_META_DEFAULT_LANGUAGE",
+		)
 		writeError(w, http.StatusNotFound, "template not found")
 		return
 	}
 	if errors.Is(err, core.ErrLocaleNotAvailable) {
 		writeError(w, http.StatusBadRequest, "locale not available")
+		return
+	}
+	var busyErr *core.ServiceBusyError
+	if errors.As(err, &busyErr) {
+		retrySec := int(math.Ceil(busyErr.RetryAfter.Seconds()))
+		if retrySec < 1 {
+			retrySec = 1
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+		s.metrics.recordDelivery("whatsapp", provider, out.Service, "limited")
+		slog.Warn("whatsapp delivery busy",
+			"service", out.Service,
+			"template", out.Template,
+			"locale", out.Locale,
+			"channel", "whatsapp",
+			"provider", provider,
+			"to", out.MaskedTo,
+			"result", "limited",
+			"duration_ms", float64(time.Since(start).Microseconds())/1000,
+		)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": busyErr.Message, "retry_after_seconds": retrySec})
 		return
 	}
 	var rlErr *core.RateLimitedError
@@ -516,12 +590,13 @@ func (s *server) handleWhatsAppError(w http.ResponseWriter, out core.SendWhatsAp
 			retrySec = 1
 		}
 		w.Header().Set("Retry-After", strconv.Itoa(retrySec))
-		s.metrics.recordDelivery("whatsapp", out.Service, "limited")
+		s.metrics.recordDelivery("whatsapp", provider, out.Service, "limited")
 		slog.Info("whatsapp delivery",
 			"service", out.Service,
 			"template", out.Template,
 			"locale", out.Locale,
 			"channel", "whatsapp",
+			"provider", provider,
 			"to", out.MaskedTo,
 			"result", "limited",
 			"duration_ms", float64(time.Since(start).Microseconds())/1000,
@@ -530,7 +605,7 @@ func (s *server) handleWhatsAppError(w http.ResponseWriter, out core.SendWhatsAp
 		return
 	}
 	if errors.Is(err, core.ErrStorageUnavailable) {
-		slog.Error("whatsapp delivery storage failure", "service", out.Service, "error", err)
+		slog.Error("whatsapp delivery storage failure", "service", out.Service, "provider", provider, "error", err)
 		writeError(w, http.StatusServiceUnavailable, "storage unavailable")
 		return
 	}
@@ -540,18 +615,18 @@ func (s *server) handleWhatsAppError(w http.ResponseWriter, out core.SendWhatsAp
 		durMs := float64(time.Since(start).Microseconds()) / 1000
 		switch dErr.Kind {
 		case core.ErrorKindRecipient:
-			s.metrics.recordDelivery("whatsapp", out.Service, "rejected")
-			s.metrics.recordDeliveryStatus("whatsapp", string(core.StatusFailed))
+			s.metrics.recordDelivery("whatsapp", provider, out.Service, "rejected")
+			s.metrics.recordDeliveryStatus("whatsapp", provider, string(core.StatusFailed))
 			slog.Warn("whatsapp delivery rejected",
 				"service", out.Service, "template", out.Template, "locale", out.Locale,
-				"channel", "whatsapp", "delivery_id", out.DeliveryID, "to", out.MaskedTo,
+				"channel", "whatsapp", "provider", provider, "delivery_id", out.DeliveryID, "to", out.MaskedTo,
 				"result", "rejected", "provider_code", dErr.ProviderCode, "duration_ms", durMs,
 			)
 			writeError(w, http.StatusUnprocessableEntity, "recipient cannot be reached on whatsapp")
 			return
 		case core.ErrorKindThrottled:
-			s.metrics.recordDelivery("whatsapp", out.Service, "failed")
-			s.metrics.recordDeliveryStatus("whatsapp", string(core.StatusFailed))
+			s.metrics.recordDelivery("whatsapp", provider, out.Service, "failed")
+			s.metrics.recordDeliveryStatus("whatsapp", provider, string(core.StatusFailed))
 			if dErr.RetryAfter > 0 {
 				retrySec := int(math.Ceil(dErr.RetryAfter.Seconds()))
 				if retrySec < 1 {
@@ -561,7 +636,7 @@ func (s *server) handleWhatsAppError(w http.ResponseWriter, out core.SendWhatsAp
 			}
 			slog.Warn("whatsapp delivery throttled",
 				"service", out.Service, "template", out.Template, "locale", out.Locale,
-				"channel", "whatsapp", "delivery_id", out.DeliveryID, "to", out.MaskedTo,
+				"channel", "whatsapp", "provider", provider, "delivery_id", out.DeliveryID, "to", out.MaskedTo,
 				"result", "failed", "provider_code", dErr.ProviderCode, "duration_ms", durMs,
 			)
 			writeError(w, http.StatusServiceUnavailable, "whatsapp delivery temporarily throttled")
@@ -571,32 +646,34 @@ func (s *server) handleWhatsAppError(w http.ResponseWriter, out core.SendWhatsAp
 			if dErr.Kind == core.ErrorKindRejected {
 				metricResult = "rejected"
 			}
-			s.metrics.recordDelivery("whatsapp", out.Service, metricResult)
-			s.metrics.recordDeliveryStatus("whatsapp", string(core.StatusFailed))
+			s.metrics.recordDelivery("whatsapp", provider, out.Service, metricResult)
+			s.metrics.recordDeliveryStatus("whatsapp", provider, string(core.StatusFailed))
 			slog.Error("whatsapp delivery failed",
 				"service", out.Service, "template", out.Template, "locale", out.Locale,
-				"channel", "whatsapp", "delivery_id", out.DeliveryID, "to", out.MaskedTo,
+				"channel", "whatsapp", "provider", provider, "delivery_id", out.DeliveryID, "to", out.MaskedTo,
 				"result", metricResult, "kind", dErr.Kind, "provider_code", dErr.ProviderCode, "duration_ms", durMs,
 			)
 			writeJSON(w, http.StatusBadGateway, map[string]any{
-				"service": out.Service,
-				"owner":   out.Owner,
-				"channel": "whatsapp",
-				"sent":    false,
-				"error":   "whatsapp delivery failed",
+				"service":  out.Service,
+				"owner":    out.Owner,
+				"channel":  "whatsapp",
+				"provider": provider,
+				"sent":     false,
+				"error":    "whatsapp delivery failed",
 			})
 			return
 		}
 	}
 
-	s.metrics.recordDelivery("whatsapp", out.Service, "failed")
-	slog.Error("whatsapp delivery failed", "service", out.Service, "delivery_id", out.DeliveryID, "to", out.MaskedTo, "result", "failed", "error", err)
+	s.metrics.recordDelivery("whatsapp", provider, out.Service, "failed")
+	slog.Error("whatsapp delivery failed", "service", out.Service, "provider", provider, "delivery_id", out.DeliveryID, "to", out.MaskedTo, "result", "failed", "error", err)
 	writeJSON(w, http.StatusBadGateway, map[string]any{
-		"service": out.Service,
-		"owner":   out.Owner,
-		"channel": "whatsapp",
-		"sent":    false,
-		"error":   "whatsapp delivery failed",
+		"service":  out.Service,
+		"owner":    out.Owner,
+		"channel":  "whatsapp",
+		"provider": provider,
+		"sent":     false,
+		"error":    "whatsapp delivery failed",
 	})
 }
 

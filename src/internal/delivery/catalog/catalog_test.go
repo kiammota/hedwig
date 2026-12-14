@@ -349,3 +349,61 @@ templates:
 		t.Fatal("expected ValidateYAML to reject missing {{.code}}")
 	}
 }
+
+func TestCatalogWhatsAppDefaultsAndEvolutionText(t *testing.T) {
+	cat := NewEmpty()
+	cat.SetWhatsAppDefaults(WhatsAppDefaults{
+		Provider:            "evolution",
+		AllowDefaults:       true,
+		DefaultLocale:       "pt-BR",
+		ConfiguredProviders: map[string]bool{"evolution": true},
+	})
+
+	// Built-in pt-BR fallback when no service file exists.
+	tpl, loc, err := cat.ResolveWhatsApp("acme-auth", "", "")
+	if err != nil {
+		t.Fatalf("ResolveWhatsApp built-in fallback: %v", err)
+	}
+	if tpl.Provider != "evolution" || !tpl.UsingDefault || loc != "pt-BR" || tpl.Text == "" {
+		t.Fatalf("unexpected built-in template: %+v loc=%q", tpl, loc)
+	}
+
+	// Disabling defaults returns ErrTemplateNotFound.
+	cat.SetWhatsAppDefaults(WhatsAppDefaults{
+		Provider:            "evolution",
+		AllowDefaults:       false,
+		DefaultLocale:       "en",
+		ConfiguredProviders: map[string]bool{"evolution": true},
+	})
+	if _, _, err := cat.ResolveWhatsApp("acme-auth", "default", "en"); err == nil {
+		t.Fatal("expected ErrTemplateNotFound when AllowDefaults=false")
+	}
+
+	// ValidateYAML accepts Evolution text with {{.code}} and rejects unapproved vars.
+	validEvo := []byte(`service: acme
+display_name: Acme App
+default_locale: en
+whatsapp_provider: evolution
+templates:
+  default:
+    whatsapp:
+      en:
+        text: "Your {{.service}} code is {{.code}} ({{.expires_in_text}})."
+`)
+	if err := cat.ValidateYAML("acme", validEvo); err != nil {
+		t.Fatalf("ValidateYAML valid Evolution text: %v", err)
+	}
+
+	badEvo := []byte(`service: acme
+default_locale: en
+whatsapp_provider: evolution
+templates:
+  default:
+    whatsapp:
+      en:
+        text: "Missing code placeholder"
+`)
+	if err := cat.ValidateYAML("acme", badEvo); err == nil {
+		t.Fatal("expected ValidateYAML to reject missing {{.code}}")
+	}
+}

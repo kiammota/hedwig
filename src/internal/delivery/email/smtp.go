@@ -74,6 +74,10 @@ func NewSMTSender(cfg *Config) (*SMTSender, error) {
 }
 
 // Send implements core.Sender for email delivery.
+func (s *SMTSender) Channel() core.Channel { return core.ChannelEmail }
+
+func (s *SMTSender) Provider() string { return "smtp" }
+
 func (s *SMTSender) Send(ctx context.Context, req core.SendRequest) (core.SendResult, error) {
 	sendCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()

@@ -231,3 +231,30 @@ func TestMemoryStoreListAndSummarizeDeliveries(t *testing.T) {
 		t.Fatalf("unexpected summary: %+v", sum)
 	}
 }
+
+func TestMemoryStoreAllowFixedWindow(t *testing.T) {
+	st := memory.New()
+	ctx := context.Background()
+	now := time.Date(2026, 12, 14, 10, 0, 15, 0, time.UTC)
+
+	for i := 0; i < 2; i++ {
+		allowed, retryAfter, err := st.AllowFixedWindow(ctx, "evo:global", now, time.Minute, 2)
+		if err != nil || !allowed || retryAfter != 0 {
+			t.Fatalf("call %d = (%v, %v, %v), want (true, 0, nil)", i+1, allowed, retryAfter, err)
+		}
+	}
+
+	allowed, retryAfter, err := st.AllowFixedWindow(ctx, "evo:global", now, time.Minute, 2)
+	if err != nil || allowed {
+		t.Fatalf("3rd call = (%v, %v, %v), want allowed=false", allowed, retryAfter, err)
+	}
+	if retryAfter != 45*time.Second {
+		t.Fatalf("retryAfter = %v, want 45s", retryAfter)
+	}
+
+	// Next minute window succeeds again.
+	allowed, _, err = st.AllowFixedWindow(ctx, "evo:global", now.Add(time.Minute), time.Minute, 2)
+	if err != nil || !allowed {
+		t.Fatalf("next window = (%v, %v), want true", allowed, err)
+	}
+}

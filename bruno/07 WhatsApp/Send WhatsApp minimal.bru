@@ -1,0 +1,39 @@
+meta {
+  name: Send WhatsApp minimal (one-request)
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/codegen/send/whatsapp
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "owner": "bruno-wa-minimal",
+    "to": "+5511999990002"
+  }
+}
+
+assert {
+  res.status: eq 200
+  res.body.sent: eq true
+  res.body.channel: eq "whatsapp"
+  res.body.provider: in ["meta", "evolution"]
+}
+
+script:post-response {
+  if (res.body && res.body.delivery_id) {
+    bru.setVar("lastDeliveryId", res.body.delivery_id);
+  }
+}
+
+tests {
+  test("returns delivery_id and provider without exposing code", function () {
+    expect(res.body.code).to.be.undefined;
+    expect(res.body.delivery_id).to.be.a("string");
+    expect(res.body.provider).to.be.a("string");
+  });
+}

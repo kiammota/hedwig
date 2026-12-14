@@ -168,6 +168,7 @@ func TestResolveConfigPathEnvOverride(t *testing.T) {
 func TestResolveConfigPathLegacyFallback(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
+	t.Setenv("AppData", xdg)
 	t.Setenv("HEDWIG_CONFIG", "")
 	t.Setenv("CODEGEN_CONFIG", "")
 
@@ -281,5 +282,81 @@ func TestLoadConsoleFromEnv(t *testing.T) {
 	}
 	if cfg == nil || cfg.Username != "admin" || cfg.Password != "secret" {
 		t.Fatalf("unexpected ConsoleSettings: %+v", cfg)
+	}
+}
+
+func TestLoadEvolutionAndProviderResolution(t *testing.T) {
+	for _, k := range []string{
+		"HEDWIG_EVOLUTION_URL",
+		"HEDWIG_EVOLUTION_API_KEY",
+		"HEDWIG_EVOLUTION_INSTANCE",
+		"HEDWIG_EVOLUTION_WEBHOOK_SECRET",
+		"HEDWIG_EVOLUTION_TIMEOUT_SECONDS",
+		"HEDWIG_EVOLUTION_DELAY_MS",
+		"HEDWIG_WHATSAPP_PROVIDER",
+		"HEDWIG_WHATSAPP_ACCESS_TOKEN",
+		"HEDWIG_WHATSAPP_PHONE_NUMBER_ID",
+		"HEDWIG_WHATSAPP_ALLOW_DEFAULTS",
+		"HEDWIG_WHATSAPP_META_DEFAULT_TEMPLATE",
+		"HEDWIG_WHATSAPP_META_DEFAULT_LANGUAGE",
+		"HEDWIG_WHATSAPP_DEFAULT_LOCALE",
+	} {
+		t.Setenv(k, "")
+	}
+
+	// Partial Evolution env must fail.
+	t.Setenv("HEDWIG_EVOLUTION_URL", "https://evo.example.com")
+	if _, err := LoadEvolutionFromEnv(); err == nil {
+		t.Fatal("expected error when Evolution env is partial")
+	}
+
+	// Public HTTP Evolution URL must fail.
+	t.Setenv("HEDWIG_EVOLUTION_URL", "http://evo.example.com")
+	t.Setenv("HEDWIG_EVOLUTION_API_KEY", "inst-key")
+	t.Setenv("HEDWIG_EVOLUTION_INSTANCE", "hedwig-dev")
+	if _, err := LoadEvolutionFromEnv(); err == nil {
+		t.Fatal("expected error for public http:// Evolution URL")
+	}
+
+	// Private/single-label HTTP URL is allowed.
+	t.Setenv("HEDWIG_EVOLUTION_URL", "http://fakeevolution:8089")
+	evoCfg, err := LoadEvolutionFromEnv()
+	if err != nil {
+		t.Fatalf("LoadEvolutionFromEnv single-label http: %v", err)
+	}
+	if !evoCfg.Enabled() {
+		t.Fatal("expected evoCfg.Enabled() == true")
+	}
+
+	waCfg, err := LoadWhatsAppFromEnv()
+	if err != nil {
+		t.Fatalf("LoadWhatsAppFromEnv: %v", err)
+	}
+	if !waCfg.AllowDefaults || waCfg.DefaultLocale != "en" {
+		t.Fatalf("unexpected WhatsApp defaults: %+v", waCfg)
+	}
+
+	// Only Evolution configured -> auto evolution.
+	prov, src, err := ResolveWhatsAppProvider(waCfg, evoCfg)
+	if err != nil || prov != "evolution" || src != "auto" {
+		t.Fatalf("ResolveWhatsAppProvider = (%q, %q, %v)", prov, src, err)
+	}
+
+	// Both configured without HEDWIG_WHATSAPP_PROVIDER -> error.
+	t.Setenv("HEDWIG_WHATSAPP_ACCESS_TOKEN", "tok")
+	t.Setenv("HEDWIG_WHATSAPP_PHONE_NUMBER_ID", "123")
+	waCfg, err = LoadWhatsAppFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ResolveWhatsAppProvider(waCfg, evoCfg); err == nil {
+		t.Fatal("expected error when both providers configured without HEDWIG_WHATSAPP_PROVIDER")
+	}
+
+	// Explicit HEDWIG_WHATSAPP_PROVIDER=meta resolves cleanly.
+	t.Setenv("HEDWIG_WHATSAPP_PROVIDER", "meta")
+	prov, src, err = ResolveWhatsAppProvider(waCfg, evoCfg)
+	if err != nil || prov != "meta" || src != "env" {
+		t.Fatalf("ResolveWhatsAppProvider explicit = (%q, %q, %v)", prov, src, err)
 	}
 }

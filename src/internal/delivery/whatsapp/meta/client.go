@@ -1,4 +1,4 @@
-package whatsapp
+package meta
 
 // Verified against Meta WhatsApp Business Platform Cloud API v27.0 (December 2026):
 // - Authentication templates (copy-code): https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/authentication-templates/copy-code-button-authentication-templates
@@ -134,6 +134,10 @@ type sendResponse struct {
 }
 
 // Send dispatches an authentication copy-code template via the Graph API.
+func (s *Sender) Channel() core.Channel { return core.ChannelWhatsApp }
+
+func (s *Sender) Provider() string { return "meta" }
+
 func (s *Sender) Send(ctx context.Context, req core.SendRequest) (core.SendResult, error) {
 	sendCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()

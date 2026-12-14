@@ -1,4 +1,4 @@
-package whatsapp
+package meta
 
 import (
 	"crypto/hmac"

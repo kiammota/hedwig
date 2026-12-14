@@ -32,9 +32,11 @@ var (
 )
 
 type rawTemplateFile struct {
-	Service       string                    `yaml:"service"`
-	DefaultLocale string                    `yaml:"default_locale"`
-	Templates     map[string]rawTemplateDef `yaml:"templates"`
+	Service          string                    `yaml:"service"`
+	DisplayName      string                    `yaml:"display_name"`
+	DefaultLocale    string                    `yaml:"default_locale"`
+	WhatsAppProvider string                    `yaml:"whatsapp_provider"`
+	Templates        map[string]rawTemplateDef `yaml:"templates"`
 }
 
 type rawTemplateDef struct {
@@ -53,6 +55,7 @@ type rawWhatsAppLocaleEntry struct {
 	TemplateName          string `yaml:"template_name"`
 	Language              string `yaml:"language"`
 	CodeExpirationMinutes *int   `yaml:"code_expiration_minutes"`
+	Text                  string `yaml:"text"`
 }
 
 type compiledEmailLocale struct {
@@ -98,14 +101,60 @@ type compiledTemplate struct {
 }
 
 type serviceTemplates struct {
-	service       string
-	defaultLocale string
-	templates     map[string]compiledTemplate
+	service          string
+	displayName      string
+	defaultLocale    string
+	whatsappProvider string
+	templates        map[string]compiledTemplate
+}
+
+// WhatsAppDefaults configures installation-wide WhatsApp fallback behavior.
+type WhatsAppDefaults struct {
+	Provider                  string
+	AllowDefaults             bool
+	MetaDefaultTemplate       string
+	MetaDefaultLanguage       string
+	MetaDefaultExpirationMins int
+	DefaultLocale             string
+	ConfiguredProviders       map[string]bool
 }
 
 // Catalog holds validated service templates loaded from disk.
 type Catalog struct {
 	services map[string]serviceTemplates
+	defaults WhatsAppDefaults
+}
+
+// NewEmpty returns an empty Catalog suitable for installation-default resolution.
+func NewEmpty() *Catalog {
+	return &Catalog{services: make(map[string]serviceTemplates)}
+}
+
+// SetWhatsAppDefaults configures installation-wide WhatsApp defaults on the catalog.
+func (c *Catalog) SetWhatsAppDefaults(d WhatsAppDefaults) {
+	if c == nil {
+		return
+	}
+	if d.DefaultLocale == "" {
+		d.DefaultLocale = "en"
+	}
+	if d.MetaDefaultLanguage == "" {
+		d.MetaDefaultLanguage = "en_US"
+	}
+	c.defaults = d
+}
+
+// ValidateConfiguredProviders returns an error if any loaded service file selects an unconfigured whatsapp_provider.
+func (c *Catalog) ValidateConfiguredProviders() error {
+	if c == nil || len(c.defaults.ConfiguredProviders) == 0 {
+		return nil
+	}
+	for _, svc := range c.services {
+		if svc.whatsappProvider != "" && !c.defaults.ConfiguredProviders[svc.whatsappProvider] {
+			return fmt.Errorf("service %q selects whatsapp_provider=%q which is not configured", svc.service, svc.whatsappProvider)
+		}
+	}
+	return nil
 }
 
 // Stats summarizes loaded template counts.
@@ -199,30 +248,112 @@ func (c *Catalog) ResolveEmail(service, tmplName, locale string) (core.EmailTemp
 	return nil, "", core.ErrLocaleNotAvailable
 }
 
+const (
+	builtinEvolutionMsgEN   = "Your {{.service_label}} verification code is: {{.code}}\n\nIt expires in {{.expires_in_text}}. Do not share this code with anyone."
+	builtinEvolutionMsgPTBR = "Seu código de verificação do {{.service_label}} é: {{.code}}\n\nEle expira em {{.expires_in_text}}. Não compartilhe este código com ninguém."
+)
+
+func normalizeBuiltinLocale(loc string) string {
+	lower := strings.ToLower(strings.TrimSpace(loc))
+	if lower == "pt" || strings.HasPrefix(lower, "pt-") {
+		return "pt-BR"
+	}
+	return "en"
+}
+
 // ResolveWhatsApp resolves a WhatsApp template for (service, tmplName, locale).
 func (c *Catalog) ResolveWhatsApp(service, tmplName, locale string) (core.WhatsAppTemplate, string, error) {
-	if c == nil {
-		return core.WhatsAppTemplate{}, "", core.ErrTemplateNotFound
+	var svc serviceTemplates
+	var hasSvc bool
+	if c != nil {
+		svc, hasSvc = c.services[service]
 	}
-	svc, ok := c.services[service]
-	if !ok {
-		return core.WhatsAppTemplate{}, "", core.ErrTemplateNotFound
+
+	provider := c.defaults.Provider
+	if hasSvc && svc.whatsappProvider != "" {
+		provider = svc.whatsappProvider
 	}
-	tmpl, ok := svc.templates[tmplName]
-	if !ok || len(tmpl.whatsappLocales) == 0 {
-		return core.WhatsAppTemplate{}, "", core.ErrTemplateNotFound
+	serviceLabel := core.TitleCaseSlug(service)
+	if hasSvc && svc.displayName != "" {
+		serviceLabel = svc.displayName
 	}
-	if locale != "" {
-		if entry, ok := tmpl.whatsappLocales[locale]; ok {
-			return entry, locale, nil
+
+	// 1. Check service file entry if present.
+	if hasSvc {
+		if tmpl, ok := svc.templates[tmplName]; ok && len(tmpl.whatsappLocales) > 0 {
+			candidates := make([]string, 0, 4)
+			if locale != "" {
+				candidates = append(candidates, locale)
+				if strings.EqualFold(locale, "pt") {
+					candidates = append(candidates, "pt-BR")
+				}
+			}
+			if svc.defaultLocale != "" {
+				candidates = append(candidates, svc.defaultLocale)
+			}
+			if c.defaults.DefaultLocale != "" {
+				candidates = append(candidates, c.defaults.DefaultLocale)
+			}
+			for _, cand := range candidates {
+				if entry, ok := tmpl.whatsappLocales[cand]; ok {
+					supportsProvider := provider == "" ||
+						(provider == "meta" && entry.TemplateName != "") ||
+						(provider == "evolution" && entry.Text != "")
+					if supportsProvider {
+						entry.Provider = provider
+						entry.ServiceLabel = serviceLabel
+						return entry, cand, nil
+					}
+				}
+			}
+			if !c.defaults.AllowDefaults {
+				return core.WhatsAppTemplate{}, "", core.ErrLocaleNotAvailable
+			}
 		}
 	}
-	if svc.defaultLocale != "" {
-		if entry, ok := tmpl.whatsappLocales[svc.defaultLocale]; ok {
-			return entry, svc.defaultLocale, nil
+
+	// 2. Fallback to installation defaults when allowed.
+	if c != nil && c.defaults.AllowDefaults && provider != "" {
+		effLocale := locale
+		if effLocale == "" && hasSvc && svc.defaultLocale != "" {
+			effLocale = svc.defaultLocale
+		}
+		if effLocale == "" {
+			effLocale = c.defaults.DefaultLocale
+		}
+		if effLocale == "" {
+			effLocale = "en"
+		}
+
+		switch provider {
+		case "evolution":
+			chosen := normalizeBuiltinLocale(effLocale)
+			msg := builtinEvolutionMsgEN
+			if chosen == "pt-BR" {
+				msg = builtinEvolutionMsgPTBR
+			}
+			return core.WhatsAppTemplate{
+				Provider:     "evolution",
+				ServiceLabel: serviceLabel,
+				Text:         msg,
+				UsingDefault: true,
+			}, chosen, nil
+		case "meta":
+			if c.defaults.MetaDefaultTemplate != "" {
+				return core.WhatsAppTemplate{
+					Provider:              "meta",
+					ServiceLabel:          serviceLabel,
+					TemplateName:          c.defaults.MetaDefaultTemplate,
+					Language:              c.defaults.MetaDefaultLanguage,
+					CodeExpirationMinutes: c.defaults.MetaDefaultExpirationMins,
+					UsingDefault:          true,
+				}, effLocale, nil
+			}
+			return core.WhatsAppTemplate{}, "", core.ErrTemplateNotFound
 		}
 	}
-	return core.WhatsAppTemplate{}, "", core.ErrLocaleNotAvailable
+
+	return core.WhatsAppTemplate{}, "", core.ErrTemplateNotFound
 }
 
 // LoadDir loads and validates all <service>.yaml / <service>.yml files in dir.
@@ -320,10 +451,21 @@ func parseTemplateYAML(path, expectedService string, data []byte) (serviceTempla
 		return serviceTemplates{}, fmt.Errorf("%s: templates map must not be empty", path)
 	}
 
+	waProvider := strings.ToLower(strings.TrimSpace(raw.WhatsAppProvider))
+	if waProvider != "" && waProvider != "meta" && waProvider != "evolution" {
+		return serviceTemplates{}, fmt.Errorf("%s: whatsapp_provider must be meta or evolution", path)
+	}
+	displayName := strings.TrimSpace(raw.DisplayName)
+	if displayName != "" && core.HasControlChar(displayName) {
+		return serviceTemplates{}, fmt.Errorf("%s: display_name must not contain control characters", path)
+	}
+
 	compiled := serviceTemplates{
-		service:       raw.Service,
-		defaultLocale: raw.DefaultLocale,
-		templates:     make(map[string]compiledTemplate, len(raw.Templates)),
+		service:          raw.Service,
+		displayName:      displayName,
+		defaultLocale:    raw.DefaultLocale,
+		whatsappProvider: waProvider,
+		templates:        make(map[string]compiledTemplate, len(raw.Templates)),
 	}
 
 	for tmplName, tmplDef := range raw.Templates {
@@ -446,15 +588,39 @@ func parseTemplateYAML(path, expectedService string, data []byte) (serviceTempla
 			}
 
 			whatsappLocales = make(map[string]core.WhatsAppTemplate, len(tmplDef.WhatsApp))
+			waAllowed := map[string]struct{}{
+				"code":               {},
+				"expires_in_text":    {},
+				"expires_in_minutes": {},
+				"expires_at":         {},
+				"service":            {},
+				"service_label":      {},
+			}
+			waDummy := map[string]string{
+				"code":               "000000",
+				"expires_in_text":    "5 minutes",
+				"expires_in_minutes": "5",
+				"expires_at":         "2026-12-12T00:00:00Z",
+				"service":            raw.Service,
+				"service_label":      "Service",
+			}
+
 			for locale, entry := range tmplDef.WhatsApp {
 				if !core.LocaleTagPattern.MatchString(locale) {
 					return serviceTemplates{}, fmt.Errorf("%s: template %q has invalid locale %q", path, tmplName, locale)
 				}
-				if !metaTemplateNamePattern.MatchString(entry.TemplateName) {
-					return serviceTemplates{}, fmt.Errorf("%s: template %q locale %q has invalid template_name %q", path, tmplName, locale, entry.TemplateName)
+				hasMeta := entry.TemplateName != "" || entry.Language != ""
+				hasText := strings.TrimSpace(entry.Text) != ""
+				if !hasMeta && !hasText {
+					return serviceTemplates{}, fmt.Errorf("%s: template %q locale %q must define template_name+language, text, or both", path, tmplName, locale)
 				}
-				if !metaLanguagePattern.MatchString(entry.Language) {
-					return serviceTemplates{}, fmt.Errorf("%s: template %q locale %q has invalid language %q", path, tmplName, locale, entry.Language)
+				if hasMeta {
+					if !metaTemplateNamePattern.MatchString(entry.TemplateName) {
+						return serviceTemplates{}, fmt.Errorf("%s: template %q locale %q has invalid template_name %q", path, tmplName, locale, entry.TemplateName)
+					}
+					if !metaLanguagePattern.MatchString(entry.Language) {
+						return serviceTemplates{}, fmt.Errorf("%s: template %q locale %q has invalid language %q", path, tmplName, locale, entry.Language)
+					}
 				}
 				expMins := 0
 				if entry.CodeExpirationMinutes != nil {
@@ -463,10 +629,33 @@ func parseTemplateYAML(path, expectedService string, data []byte) (serviceTempla
 						return serviceTemplates{}, fmt.Errorf("%s: template %q locale %q code_expiration_minutes must be between 1 and 90", path, tmplName, locale)
 					}
 				}
+				if hasText {
+					waTextTmpl, err := parseAndCheckTemplate(path, tmplName, locale, "whatsapp.text", entry.Text, waAllowed)
+					if err != nil {
+						return serviceTemplates{}, err
+					}
+					if !treeReferencesField(waTextTmpl.Tree.Root, "code") {
+						return serviceTemplates{}, fmt.Errorf("%s: template %q locale %q whatsapp.text must reference {{.code}}", path, tmplName, locale)
+					}
+					renderedWA, err := executeTextTemplate(waTextTmpl, waDummy)
+					if err != nil {
+						return serviceTemplates{}, fmt.Errorf("%s: template %q locale %q whatsapp.text render failed: %w", path, tmplName, locale, err)
+					}
+					if utf8.RuneCountInString(renderedWA) > 1000 {
+						return serviceTemplates{}, fmt.Errorf("%s: template %q locale %q whatsapp.text exceeds 1000 chars", path, tmplName, locale)
+					}
+					if hasDisallowedControlChar(renderedWA) {
+						return serviceTemplates{}, fmt.Errorf("%s: template %q locale %q whatsapp.text must not contain control characters other than newline", path, tmplName, locale)
+					}
+					if !strings.Contains(renderedWA, "000000") {
+						return serviceTemplates{}, fmt.Errorf("%s: template %q locale %q whatsapp.text must output the code when rendered", path, tmplName, locale)
+					}
+				}
 				whatsappLocales[locale] = core.WhatsAppTemplate{
 					TemplateName:          entry.TemplateName,
 					Language:              entry.Language,
 					CodeExpirationMinutes: expMins,
+					Text:                  entry.Text,
 				}
 			}
 		}
@@ -658,6 +847,7 @@ func (c *Catalog) CatalogSummary() []core.ServiceTemplateSummary {
 					TemplateName:          wa.TemplateName,
 					Language:              wa.Language,
 					CodeExpirationMinutes: wa.CodeExpirationMinutes,
+					HasText:               strings.TrimSpace(wa.Text) != "",
 				})
 			}
 			sort.Slice(waLocs, func(i, j int) bool { return waLocs[i].Locale < waLocs[j].Locale })
@@ -677,9 +867,11 @@ func (c *Catalog) CatalogSummary() []core.ServiceTemplateSummary {
 		}
 
 		out = append(out, core.ServiceTemplateSummary{
-			Service:       svc.service,
-			DefaultLocale: svc.defaultLocale,
-			Templates:     tmpls,
+			Service:          svc.service,
+			DisplayName:      svc.displayName,
+			DefaultLocale:    svc.defaultLocale,
+			WhatsAppProvider: svc.whatsappProvider,
+			Templates:        tmpls,
 		})
 	}
 	return out
@@ -692,4 +884,13 @@ func (c *Catalog) ValidateYAML(service string, raw []byte) error {
 	}
 	_, err := parseTemplateYAML(service+".yaml", service, raw)
 	return err
+}
+
+func hasDisallowedControlChar(s string) bool {
+	for _, r := range s {
+		if (r < 0x20 && r != '\n') || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }

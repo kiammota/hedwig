@@ -14,21 +14,31 @@ import (
 )
 
 // ConsoleDiagnostics holds non-secret installation metadata for the web console.
+// Evolution API key, webhook secret, and instance name are intentionally excluded.
 type ConsoleDiagnostics struct {
-	AppVersion             string
-	ConfigPath             string
-	ConfigSource           string
-	TemplatesDir           string
-	TemplatesDirExists     bool
-	WhatsAppSendingEnabled bool
-	WhatsAppWebhooks       bool
-	WhatsAppPhoneNumberID  string
-	WhatsAppWABAID         string
-	WhatsAppAPIVersion     string
-	EmailEnabled           bool
-	SMTPHost               string
-	SMTPPort               int
-	SMTPSecurity           string
+	AppVersion                  string
+	ConfigPath                  string
+	ConfigSource                string
+	TemplatesDir                string
+	TemplatesDirExists          bool
+	WhatsAppSendingEnabled      bool
+	WhatsAppWebhooks            bool
+	WhatsAppPhoneNumberID       string
+	WhatsAppWABAID              string
+	WhatsAppAPIVersion          string
+	WhatsAppDefaultProvider     string
+	WhatsAppProviderSource      string
+	WhatsAppAllowDefaults       bool
+	WhatsAppDefaultLocale       string
+	WhatsAppMetaEnabled         bool
+	WhatsAppMetaDefaultTemplate string
+	WhatsAppMetaDefaultLanguage string
+	WhatsAppEvolutionEnabled    bool
+	WhatsAppEvolutionWebhooks   bool
+	EmailEnabled                bool
+	SMTPHost                    string
+	SMTPPort                    int
+	SMTPSecurity                string
 }
 
 type consoleDeliveryDTO struct {
@@ -36,6 +46,7 @@ type consoleDeliveryDTO struct {
 	Service         string              `json:"service"`
 	Owner           string              `json:"owner"`
 	Channel         core.Channel        `json:"channel"`
+	Provider        string              `json:"provider,omitempty"`
 	Template        string              `json:"template"`
 	Locale          string              `json:"locale"`
 	RecipientMasked string              `json:"recipient_masked"`
@@ -52,6 +63,7 @@ func toConsoleDeliveryDTO(d core.Delivery) consoleDeliveryDTO {
 		Service:         d.Service,
 		Owner:           d.Owner,
 		Channel:         d.Channel,
+		Provider:        d.Provider,
 		Template:        d.Template,
 		Locale:          d.Locale,
 		RecipientMasked: d.RecipientMasked,
@@ -60,6 +72,58 @@ func toConsoleDeliveryDTO(d core.Delivery) consoleDeliveryDTO {
 		CreatedAt:       d.CreatedAt,
 		UpdatedAt:       d.UpdatedAt,
 		ExpiresAt:       d.ExpiresAt,
+	}
+}
+
+func (s *server) consoleWhatsAppPayload() map[string]any {
+	evoPayload := map[string]any{
+		"enabled":          s.consoleDiag.WhatsAppEvolutionEnabled,
+		"webhooks_enabled": s.consoleDiag.WhatsAppEvolutionWebhooks,
+		"unofficial":       true,
+	}
+	if s.evoHealth != nil {
+		snap := s.evoHealth.Snapshot()
+		evoPayload["connection_known"] = snap.Known
+		evoPayload["connection_open"] = snap.Open
+		if snap.State != "" {
+			evoPayload["connection_state"] = snap.State
+		} else {
+			evoPayload["connection_state"] = "unknown"
+		}
+		if !snap.LastCheck.IsZero() {
+			evoPayload["last_check"] = snap.LastCheck
+		}
+		if !snap.LastChange.IsZero() {
+			evoPayload["last_change"] = snap.LastChange
+		}
+	} else {
+		evoPayload["connection_known"] = false
+		evoPayload["connection_open"] = false
+		evoPayload["connection_state"] = "unknown"
+	}
+
+	metaEnabled := s.consoleDiag.WhatsAppMetaEnabled || (s.consoleDiag.WhatsAppSendingEnabled && !s.consoleDiag.WhatsAppEvolutionEnabled)
+
+	return map[string]any{
+		"sending_enabled":  s.consoleDiag.WhatsAppSendingEnabled,
+		"webhooks_enabled": s.consoleDiag.WhatsAppWebhooks,
+		"phone_number_id":  s.consoleDiag.WhatsAppPhoneNumberID,
+		"waba_id":          s.consoleDiag.WhatsAppWABAID,
+		"api_version":      s.consoleDiag.WhatsAppAPIVersion,
+		"default_provider": s.consoleDiag.WhatsAppDefaultProvider,
+		"provider_source":  s.consoleDiag.WhatsAppProviderSource,
+		"allow_defaults":   s.consoleDiag.WhatsAppAllowDefaults,
+		"default_locale":   s.consoleDiag.WhatsAppDefaultLocale,
+		"meta": map[string]any{
+			"enabled":          metaEnabled,
+			"webhooks_enabled": s.consoleDiag.WhatsAppWebhooks,
+			"phone_number_id":  s.consoleDiag.WhatsAppPhoneNumberID,
+			"waba_id":          s.consoleDiag.WhatsAppWABAID,
+			"api_version":      s.consoleDiag.WhatsAppAPIVersion,
+			"default_template": s.consoleDiag.WhatsAppMetaDefaultTemplate,
+			"default_language": s.consoleDiag.WhatsAppMetaDefaultLanguage,
+		},
+		"evolution": evoPayload,
 	}
 }
 
@@ -195,13 +259,7 @@ func (s *server) consoleOverview(w http.ResponseWriter, r *http.Request) {
 			"templates": tmplCount,
 			"locales":   localeCount,
 		},
-		"whatsapp": map[string]any{
-			"sending_enabled":  s.consoleDiag.WhatsAppSendingEnabled,
-			"webhooks_enabled": s.consoleDiag.WhatsAppWebhooks,
-			"phone_number_id":  s.consoleDiag.WhatsAppPhoneNumberID,
-			"waba_id":          s.consoleDiag.WhatsAppWABAID,
-			"api_version":      s.consoleDiag.WhatsAppAPIVersion,
-		},
+		"whatsapp": s.consoleWhatsAppPayload(),
 		"email": map[string]any{
 			"enabled":  s.consoleDiag.EmailEnabled,
 			"host":     s.consoleDiag.SMTPHost,
@@ -372,14 +430,9 @@ func (s *server) consoleSettings(w http.ResponseWriter, _ *http.Request) {
 			"max_body_bytes":                  s.limits.MaxBodyBytes,
 			"send_cooldown_seconds":           s.limits.SendCooldownSeconds,
 			"send_max_per_recipient_per_hour": s.limits.SendMaxPerRecipientPerHour,
+			"evolution_max_per_minute":        s.limits.EvolutionMaxPerMinute,
 		},
-		"whatsapp": map[string]any{
-			"sending_enabled":  s.consoleDiag.WhatsAppSendingEnabled,
-			"webhooks_enabled": s.consoleDiag.WhatsAppWebhooks,
-			"phone_number_id":  s.consoleDiag.WhatsAppPhoneNumberID,
-			"waba_id":          s.consoleDiag.WhatsAppWABAID,
-			"api_version":      s.consoleDiag.WhatsAppAPIVersion,
-		},
+		"whatsapp": s.consoleWhatsAppPayload(),
 		"email": map[string]any{
 			"enabled":  s.consoleDiag.EmailEnabled,
 			"host":     s.consoleDiag.SMTPHost,
@@ -394,6 +447,7 @@ func (s *server) consoleSettings(w http.ResponseWriter, _ *http.Request) {
 			"requires_env_or_restart": []string{
 				"Console administrator credentials (HEDWIG_CONSOLE_USERNAME / HEDWIG_CONSOLE_PASSWORD)",
 				"WhatsApp Cloud API credentials and webhook secrets (HEDWIG_WHATSAPP_*)",
+				"Evolution API credentials and webhook secret (HEDWIG_EVOLUTION_*)",
 				"SMTP credentials (HEDWIG_SMTP_*)",
 				"Operational limits (hedwig.toml)",
 				"On-disk template YAML files (HEDWIG_TEMPLATES_DIR)",

@@ -59,10 +59,10 @@ func isAllowedImport(pkgDir, imp string) bool {
 		return imp == "codegen/internal/core" || imp == "go.yaml.in/yaml/v3"
 	case pkgDir == "delivery/email":
 		return imp == "codegen/internal/core" || imp == "github.com/wneessen/go-mail"
-	case pkgDir == "delivery/whatsapp":
+	case pkgDir == "delivery/whatsapp/meta" || pkgDir == "delivery/whatsapp/evolution":
 		return imp == "codegen/internal/core"
 	case pkgDir == "gateway":
-		return imp == "codegen/internal/core" || imp == "codegen/internal/delivery/whatsapp"
+		return imp == "codegen/internal/core" || imp == "codegen/internal/delivery/whatsapp/meta" || imp == "codegen/internal/delivery/whatsapp/evolution"
 	case pkgDir == "config":
 		return imp == "codegen/internal/core"
 	default:

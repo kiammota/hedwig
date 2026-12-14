@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"text/template"
 	"time"
 	"unicode/utf8"
 )
@@ -24,6 +25,11 @@ var ReservedEmailTemplateVars = map[string]struct{}{
 	"service":            {},
 }
 
+type senderKey struct {
+	channel  Channel
+	provider string
+}
+
 // Deliveries orchestrates code generation, rate limiting, storage, and channel delivery.
 type Deliveries struct {
 	codes      CodeStore
@@ -32,6 +38,7 @@ type Deliveries struct {
 	templates  TemplateResolver
 	email      Sender
 	whatsapp   Sender
+	senders    map[senderKey]Sender
 	limits     Limits
 	now        func() time.Time
 }
@@ -50,15 +57,40 @@ func NewDeliveries(
 	if now == nil {
 		now = time.Now
 	}
-	return &Deliveries{
+	d := &Deliveries{
 		codes:      codes,
 		limiter:    limiter,
 		deliveries: deliveries,
 		templates:  templates,
 		email:      email,
 		whatsapp:   whatsapp,
+		senders:    make(map[senderKey]Sender),
 		limits:     limits,
 		now:        now,
+	}
+	if email != nil {
+		d.RegisterSender(email)
+	}
+	if whatsapp != nil {
+		d.RegisterSender(whatsapp)
+	}
+	return d
+}
+
+// RegisterSender registers a channel/provider sender in the delivery registry.
+func (d *Deliveries) RegisterSender(s Sender) {
+	if s == nil {
+		return
+	}
+	if d.senders == nil {
+		d.senders = make(map[senderKey]Sender)
+	}
+	d.senders[senderKey{channel: s.Channel(), provider: s.Provider()}] = s
+	if s.Channel() == ChannelEmail && d.email == nil {
+		d.email = s
+	}
+	if s.Channel() == ChannelWhatsApp && d.whatsapp == nil {
+		d.whatsapp = s
 	}
 }
 
@@ -104,6 +136,7 @@ type SendWhatsAppOutput struct {
 	Service    string
 	Owner      string
 	Channel    Channel
+	Provider   string
 	Template   string
 	Locale     string
 	MaskedTo   string
@@ -258,9 +291,16 @@ func (d *Deliveries) SendEmail(ctx context.Context, in SendEmailInput) (SendEmai
 	return out, nil
 }
 
-// SendWhatsApp executes the WhatsApp authentication template delivery flow.
+// SendWhatsApp executes the WhatsApp verification code delivery flow.
 func (d *Deliveries) SendWhatsApp(ctx context.Context, in SendWhatsAppInput) (SendWhatsAppOutput, error) {
-	if d.whatsapp == nil {
+	hasAnyWhatsApp := false
+	for k := range d.senders {
+		if k.channel == ChannelWhatsApp {
+			hasAnyWhatsApp = true
+			break
+		}
+	}
+	if !hasAnyWhatsApp {
 		return SendWhatsAppOutput{}, ErrNotConfigured
 	}
 
@@ -272,14 +312,22 @@ func (d *Deliveries) SendWhatsApp(ctx context.Context, in SendWhatsAppInput) (Se
 	if err != nil {
 		return SendWhatsAppOutput{}, err
 	}
+	digits := in.Digits
+	if digits == 0 {
+		digits = d.limits.MinDigits
+	}
 	maxWADigits := d.limits.MaxDigits
 	if maxWADigits > MaxWhatsAppCodeDigits {
 		maxWADigits = MaxWhatsAppCodeDigits
 	}
-	if err := ValidateDigits(in.Digits, d.limits.MinDigits, maxWADigits); err != nil {
+	if err := ValidateDigits(digits, d.limits.MinDigits, maxWADigits); err != nil {
 		return SendWhatsAppOutput{}, err
 	}
-	if !TemplateNamePattern.MatchString(in.Template) {
+	templateName := strings.TrimSpace(in.Template)
+	if templateName == "" {
+		templateName = "default"
+	}
+	if !TemplateNamePattern.MatchString(templateName) {
 		return SendWhatsAppOutput{}, &ValidationError{Message: "invalid template name"}
 	}
 	if in.Locale != "" && !LocaleTagPattern.MatchString(in.Locale) {
@@ -289,14 +337,38 @@ func (d *Deliveries) SendWhatsApp(ctx context.Context, in SendWhatsAppInput) (Se
 	if d.templates == nil {
 		return SendWhatsAppOutput{}, ErrTemplateNotFound
 	}
-	tmpl, chosenLocale, err := d.templates.ResolveWhatsApp(in.Service, in.Template, in.Locale)
+	tmpl, chosenLocale, err := d.templates.ResolveWhatsApp(in.Service, templateName, in.Locale)
 	if err != nil {
 		return SendWhatsAppOutput{}, err
 	}
 
-	// Expiration alignment with template's code_expiration_minutes.
+	provider := tmpl.Provider
+	if provider == "" {
+		if _, ok := d.senders[senderKey{channel: ChannelWhatsApp, provider: "meta"}]; ok {
+			provider = "meta"
+		} else {
+			for k := range d.senders {
+				if k.channel == ChannelWhatsApp {
+					provider = k.provider
+					break
+				}
+			}
+		}
+	}
+	sender, ok := d.senders[senderKey{channel: ChannelWhatsApp, provider: provider}]
+	if !ok {
+		return SendWhatsAppOutput{}, ErrNotConfigured
+	}
+	if hc, ok := sender.(interface{ ConnectionDown() bool }); ok && hc.ConnectionDown() {
+		return SendWhatsAppOutput{Provider: provider}, &ServiceBusyError{
+			RetryAfter: 10 * time.Second,
+			Message:    "whatsapp connection is down",
+		}
+	}
+
+	// Expiration alignment: meta honors code_expiration_minutes; evolution uses standard expiration.
 	var expiration int
-	if tmpl.CodeExpirationMinutes > 0 {
+	if provider != "evolution" && tmpl.CodeExpirationMinutes > 0 {
 		templateMax := tmpl.CodeExpirationMinutes * 60
 		if in.ExpirationSeconds == nil {
 			expiration = templateMax
@@ -321,13 +393,37 @@ func (d *Deliveries) SendWhatsApp(ctx context.Context, in SendWhatsAppInput) (Se
 		}
 	}
 
-	code, err := GenerateCode(in.Digits, d.limits.MinDigits, maxWADigits)
+	code, err := GenerateCode(digits, d.limits.MinDigits, maxWADigits)
 	if err != nil {
 		return SendWhatsAppOutput{}, fmt.Errorf("code generation failed: %w", err)
 	}
 
 	now := d.now().UTC()
 	expiresAt := now.Add(time.Duration(expiration) * time.Second)
+
+	var renderedText string
+	if provider == "evolution" {
+		if strings.TrimSpace(tmpl.Text) == "" {
+			return SendWhatsAppOutput{}, ErrTemplateNotFound
+		}
+		expiresInMinutes := (expiration + 59) / 60
+		label := tmpl.ServiceLabel
+		if label == "" {
+			label = TitleCaseSlug(in.Service)
+		}
+		renderedText, err = RenderWhatsAppText(tmpl.Text, map[string]string{
+			"code":               code,
+			"expires_in_minutes": strconv.Itoa(expiresInMinutes),
+			"expires_in_text":    FormatExpiresInText(expiresInMinutes, chosenLocale),
+			"expires_at":         expiresAt.UTC().Format(time.RFC3339),
+			"service":            in.Service,
+			"service_label":      label,
+		})
+		if err != nil {
+			return SendWhatsAppOutput{}, &ValidationError{Message: "template rendering failed"}
+		}
+	}
+
 	maskedTo := MaskPhone(to)
 	rcHash := HashRecipient(in.Service, to)
 
@@ -335,7 +431,8 @@ func (d *Deliveries) SendWhatsApp(ctx context.Context, in SendWhatsAppInput) (Se
 		Service:   in.Service,
 		Owner:     owner,
 		Channel:   ChannelWhatsApp,
-		Template:  in.Template,
+		Provider:  provider,
+		Template:  templateName,
 		Locale:    chosenLocale,
 		MaskedTo:  maskedTo,
 		ExpiresAt: expiresAt,
@@ -344,11 +441,11 @@ func (d *Deliveries) SendWhatsApp(ctx context.Context, in SendWhatsAppInput) (Se
 	cdKey := "cd:" + in.Service + ":" + owner + ":whatsapp"
 	cooldown := time.Duration(d.limits.SendCooldownSeconds) * time.Second
 
-	ok, retryAfter, err := d.limiter.AcquireSendSlot(ctx, cdKey, now, cooldown)
+	acquired, retryAfter, err := d.limiter.AcquireSendSlot(ctx, cdKey, now, cooldown)
 	if err != nil {
 		return out, fmt.Errorf("%w: %v", ErrStorageUnavailable, err)
 	}
-	if !ok {
+	if !acquired {
 		return out, &RateLimitedError{RetryAfter: retryAfter, Message: "send cooldown active"}
 	}
 
@@ -363,6 +460,18 @@ func (d *Deliveries) SendWhatsApp(ctx context.Context, in SendWhatsAppInput) (Se
 		_ = d.limiter.ReleaseSendSlot(ctx, cdKey, now)
 		nextHour := now.Truncate(time.Hour).Add(time.Hour)
 		return out, &RateLimitedError{RetryAfter: nextHour.Sub(now), Message: "recipient hourly limit exceeded"}
+	}
+
+	if provider == "evolution" && d.limits.EvolutionMaxPerMinute > 0 {
+		evoAllowed, evoRetryAfter, err := d.limiter.AllowFixedWindow(ctx, "evo:global", now, time.Minute, d.limits.EvolutionMaxPerMinute)
+		if err != nil {
+			_ = d.limiter.ReleaseSendSlot(ctx, cdKey, now)
+			return out, fmt.Errorf("%w: %v", ErrStorageUnavailable, err)
+		}
+		if !evoAllowed {
+			_ = d.limiter.ReleaseSendSlot(ctx, cdKey, now)
+			return out, &ServiceBusyError{RetryAfter: evoRetryAfter, Message: "evolution global rate limit exceeded"}
+		}
 	}
 
 	deliveryID, err := GenerateDeliveryID()
@@ -388,7 +497,8 @@ func (d *Deliveries) SendWhatsApp(ctx context.Context, in SendWhatsAppInput) (Se
 		Service:         in.Service,
 		Owner:           owner,
 		Channel:         ChannelWhatsApp,
-		Template:        in.Template,
+		Provider:        provider,
+		Template:        templateName,
 		Locale:          chosenLocale,
 		Generation:      gen,
 		Status:          StatusPending,
@@ -406,9 +516,10 @@ func (d *Deliveries) SendWhatsApp(ctx context.Context, in SendWhatsAppInput) (Se
 		return out, fmt.Errorf("%w: %v", ErrStorageUnavailable, err)
 	}
 
-	res, err := d.whatsapp.Send(ctx, SendRequest{
+	res, err := sender.Send(ctx, SendRequest{
 		To:                 to,
 		Code:               code,
+		Text:               renderedText,
 		TemplateName:       tmpl.TemplateName,
 		Language:           tmpl.Language,
 		CodeExpirationMins: tmpl.CodeExpirationMinutes,
@@ -436,6 +547,19 @@ func (d *Deliveries) SendWhatsApp(ctx context.Context, in SendWhatsAppInput) (Se
 	out.Sent = true
 	out.Status = StatusAccepted
 	return out, nil
+}
+
+// RenderWhatsAppText renders a validated WhatsApp text template with missingkey=error.
+func RenderWhatsAppText(raw string, data map[string]string) (string, error) {
+	t, err := template.New("wa").Option("missingkey=error").Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	if err := t.Execute(&b, data); err != nil {
+		return "", err
+	}
+	return b.String(), nil
 }
 
 // GetDelivery fetches a delivery record scoped to service.

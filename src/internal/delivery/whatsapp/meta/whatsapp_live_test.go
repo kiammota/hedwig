@@ -1,6 +1,6 @@
 //go:build live
 
-package whatsapp
+package meta
 
 import (
 	"context"

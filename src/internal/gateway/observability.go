@@ -128,26 +128,28 @@ func RouteLabel(r *http.Request) string {
 		return "POST /hedwig/send/whatsapp"
 	case strings.HasPrefix(path, "/hedwig/deliveries/"):
 		return "GET /hedwig/deliveries/{delivery_id}"
+	case path == "/hedwig/webhooks/whatsapp":
+		return r.Method + " /hedwig/webhooks/whatsapp"
+	case path == "/hedwig/webhooks/evolution":
+		return r.Method + " /hedwig/webhooks/evolution"
+	case path == "/hedwig/admin/services":
+		return r.Method + " /hedwig/admin/services"
+	case strings.HasPrefix(path, "/hedwig/admin/services/") && strings.Contains(path, "/rotate-key"):
+		return "POST /hedwig/admin/services/{service}/rotate-key"
+	case strings.HasPrefix(path, "/hedwig/admin/services/"):
+		return "DELETE /hedwig/admin/services/{service}"
+	case path == "/hedwig/metrics":
+		return "GET /hedwig/metrics"
+	case path == "/hedwig/swagger" || path == "/hedwig/swagger/" || path == "/hedwig/swagger/openapi.yaml":
+		return "GET /hedwig/swagger"
+	case path == "/hedwig/console" || path == "/hedwig/console/" || strings.HasPrefix(path, "/hedwig/console/assets/"):
+		return "GET /hedwig/console-assets"
+	case strings.HasPrefix(path, "/hedwig/console/api/deliveries/"):
+		return "GET /hedwig/console/api/deliveries/{delivery_id}"
+	case strings.HasPrefix(path, "/hedwig/console/api/"):
+		return r.Method + " " + path
 	case strings.HasPrefix(path, "/hedwig/"):
 		return "DELETE /hedwig/{owner}"
-	case path == "/webhooks/whatsapp":
-		return r.Method + " /webhooks/whatsapp"
-	case path == "/webhooks/evolution":
-		return r.Method + " /webhooks/evolution"
-	case path == "/admin/services":
-		return r.Method + " /admin/services"
-	case strings.Contains(path, "/rotate-key"):
-		return "POST /admin/services/{service}/rotate-key"
-	case strings.HasPrefix(path, "/admin/services/"):
-		return "DELETE /admin/services/{service}"
-	case path == "/metrics":
-		return "GET /metrics"
-	case path == "/" || strings.HasPrefix(path, "/assets/"):
-		return "GET /console-assets"
-	case strings.HasPrefix(path, "/console/api/deliveries/"):
-		return "GET /console/api/deliveries/{delivery_id}"
-	case strings.HasPrefix(path, "/console/api/"):
-		return r.Method + " " + path
 	default:
 		return "unmatched"
 	}
@@ -160,7 +162,7 @@ func withObservability(next http.Handler, metrics *requestMetrics) http.Handler 
 		start := time.Now()
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
-		isScrape := r.Method == http.MethodGet && r.URL.Path == "/metrics"
+		isScrape := r.Method == http.MethodGet && r.URL.Path == "/hedwig/metrics"
 		if !isScrape {
 			metrics.inFlight.Add(1)
 			defer metrics.inFlight.Add(-1)

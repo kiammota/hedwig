@@ -1,5 +1,5 @@
-import { setUnauthorizedHandler } from "./api.js";
-import { clearSessionState, getAuthState, logout, refreshSession, subscribeAuth } from "./auth.js";
+import { setAdminTokenProvider, setAdminUnauthorizedHandler, setUnauthorizedHandler } from "./api.js";
+import { clearAdminToken, clearSessionState, getAdminToken, getAuthState, logout, refreshSession, subscribeAuth } from "./auth.js";
 import { escapeHTML } from "./components.js";
 import { icons } from "./icons.js";
 import { renderDashboardPage } from "./pages/dashboard.js";
@@ -36,14 +36,14 @@ export function parseHashRoute(hashStr = window.location.hash) {
 
 let sidebarOpen = false;
 
-function renderShell(appRoot, activeRoute, username) {
+function renderShell(appRoot, activeRoute, username, adminAuthorized) {
   const routeObj = ROUTES.find((r) => r.key === activeRoute) || ROUTES[0];
   appRoot.innerHTML = `
     <div class="shell">
       <div class="sidebar-backdrop ${sidebarOpen ? "open" : ""}" id="sidebar-backdrop"></div>
       <aside class="sidebar ${sidebarOpen ? "open" : ""}" id="sidebar">
         <div class="sidebar-brand">
-          <div class="brand-mark">${icons.owl()}</div>
+          <div class="brand-mark">${icons.hedwig()}</div>
           <div>
             <div class="brand-title">Hedwig</div>
             <div class="brand-sub">Web Console</div>
@@ -58,7 +58,11 @@ function renderShell(appRoot, activeRoute, username) {
           `).join("")}
         </nav>
         <div class="sidebar-footer">
-          <div class="user-chip" style="margin-bottom:8px;">Signed in as <strong>${escapeHTML(username)}</strong></div>
+          <div class="user-chip" style="margin-bottom:6px;">Signed in as <strong>${escapeHTML(username)}</strong></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px;font-size:11.5px;color:var(--text-muted);">
+            <span>Admin: <strong>${adminAuthorized ? "Unlocked" : "Read-only"}</strong></span>
+            ${adminAuthorized ? `<button type="button" class="btn btn-sm" id="btn-lock-admin" style="padding:2px 8px;font-size:11px;">Lock</button>` : ""}
+          </div>
           <button type="button" class="btn btn-sm" id="btn-logout" style="width:100%;">
             ${icons.logout()} Sign out
           </button>
@@ -97,6 +101,10 @@ function renderShell(appRoot, activeRoute, username) {
     });
   });
 
+  appRoot.querySelector("#btn-lock-admin")?.addEventListener("click", () => {
+    clearAdminToken();
+  });
+
   appRoot.querySelector("#btn-logout")?.addEventListener("click", async () => {
     await logout();
   });
@@ -125,7 +133,7 @@ async function renderCurrentView() {
   }
 
   const { route, query } = parseHashRoute(window.location.hash);
-  const content = renderShell(appRoot, route, auth.username);
+  const content = renderShell(appRoot, route, auth.username, auth.adminAuthorized);
   if (!content) return;
 
   switch (route) {
@@ -151,6 +159,10 @@ async function renderCurrentView() {
 }
 
 export async function boot() {
+  setAdminTokenProvider(getAdminToken);
+  setAdminUnauthorizedHandler(() => {
+    clearAdminToken();
+  });
   setUnauthorizedHandler(() => {
     clearSessionState();
   });

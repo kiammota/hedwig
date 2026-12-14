@@ -187,8 +187,9 @@ func (s *server) consoleLogout(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) consoleSessionStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"authenticated": true,
-		"username":      consoleUserFromContext(r.Context()),
+		"authenticated":    true,
+		"username":         consoleUserFromContext(r.Context()),
+		"admin_authorized": adminAuthorizedFromContext(r.Context()),
 	})
 }
 

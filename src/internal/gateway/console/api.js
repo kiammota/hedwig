@@ -1,7 +1,17 @@
 let unauthorizedHandler = null;
+let adminUnauthorizedHandler = null;
+let adminTokenProvider = null;
 
 export function setUnauthorizedHandler(fn) {
   unauthorizedHandler = fn;
+}
+
+export function setAdminUnauthorizedHandler(fn) {
+  adminUnauthorizedHandler = fn;
+}
+
+export function setAdminTokenProvider(fn) {
+  adminTokenProvider = fn;
 }
 
 export class ApiError extends Error {
@@ -16,6 +26,11 @@ export async function apiRequest(method, path, body = undefined, { skipUnauthori
   const headers = {};
   if (method !== "GET" && method !== "HEAD") {
     headers["X-Requested-With"] = "HedwigConsole";
+  }
+  const adminToken = typeof adminTokenProvider === "function" ? String(adminTokenProvider() || "").trim() : "";
+  const sentAdminToken = Boolean(adminToken);
+  if (sentAdminToken) {
+    headers["Authorization"] = `Bearer ${adminToken}`;
   }
   const init = {
     method,
@@ -38,8 +53,16 @@ export async function apiRequest(method, path, body = undefined, { skipUnauthori
     }
   }
 
-  if (res.status === 401 && !skipUnauthorized && typeof unauthorizedHandler === "function") {
-    unauthorizedHandler();
+  if (res.status === 401 && !skipUnauthorized) {
+    if (sentAdminToken) {
+      if (typeof adminUnauthorizedHandler === "function") {
+        adminUnauthorizedHandler();
+      }
+      throw new ApiError(401, "Invalid admin token", data);
+    }
+    if (typeof unauthorizedHandler === "function") {
+      unauthorizedHandler();
+    }
   }
 
   if (!res.ok) {
@@ -50,16 +73,16 @@ export async function apiRequest(method, path, body = undefined, { skipUnauthori
 }
 
 export const api = {
-  session: () => apiRequest("GET", "/console/api/session", undefined, { skipUnauthorized: true }),
-  login: (username, password) => apiRequest("POST", "/console/api/login", { username, password }, { skipUnauthorized: true }),
-  logout: () => apiRequest("POST", "/console/api/logout", undefined, { skipUnauthorized: true }),
-  overview: () => apiRequest("GET", "/console/api/overview"),
-  listServices: () => apiRequest("GET", "/admin/services"),
-  createService: (service, description) => apiRequest("POST", "/admin/services", { service, description }),
-  rotateServiceKey: (service) => apiRequest("POST", `/admin/services/${encodeURIComponent(service)}/rotate-key`),
-  revokeService: (service) => apiRequest("DELETE", `/admin/services/${encodeURIComponent(service)}`),
-  templates: () => apiRequest("GET", "/console/api/templates"),
-  validateTemplate: (service, yaml) => apiRequest("POST", "/console/api/templates/validate", { service, yaml }),
+  session: () => apiRequest("GET", "/hedwig/console/api/session", undefined, { skipUnauthorized: true }),
+  login: (username, password) => apiRequest("POST", "/hedwig/console/api/login", { username, password }, { skipUnauthorized: true }),
+  logout: () => apiRequest("POST", "/hedwig/console/api/logout", undefined, { skipUnauthorized: true }),
+  overview: () => apiRequest("GET", "/hedwig/console/api/overview"),
+  listServices: () => apiRequest("GET", "/hedwig/admin/services"),
+  createService: (service, description) => apiRequest("POST", "/hedwig/admin/services", { service, description }),
+  rotateServiceKey: (service) => apiRequest("POST", `/hedwig/admin/services/${encodeURIComponent(service)}/rotate-key`),
+  revokeService: (service) => apiRequest("DELETE", `/hedwig/admin/services/${encodeURIComponent(service)}`),
+  templates: () => apiRequest("GET", "/hedwig/console/api/templates"),
+  validateTemplate: (service, yaml) => apiRequest("POST", "/hedwig/console/api/templates/validate", { service, yaml }),
   listDeliveries: (params) => {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params || {})) {
@@ -68,8 +91,8 @@ export const api = {
       }
     }
     const query = qs.toString();
-    return apiRequest("GET", `/console/api/deliveries${query ? `?${query}` : ""}`);
+    return apiRequest("GET", `/hedwig/console/api/deliveries${query ? `?${query}` : ""}`);
   },
-  getDelivery: (id) => apiRequest("GET", `/console/api/deliveries/${encodeURIComponent(id)}`),
-  settings: () => apiRequest("GET", "/console/api/settings"),
+  getDelivery: (id) => apiRequest("GET", `/hedwig/console/api/deliveries/${encodeURIComponent(id)}`),
+  settings: () => apiRequest("GET", "/hedwig/console/api/settings"),
 };

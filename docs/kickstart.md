@@ -47,7 +47,7 @@ curl http://localhost:3060/hedwig
 
 ## 3. Open the Web Console
 
-1. Open `http://localhost:3060/` in your browser.
+1. Open `http://localhost:3060/hedwig/console` in your browser.
 2. Sign in with `HEDWIG_CONSOLE_USERNAME` and `HEDWIG_CONSOLE_PASSWORD`.
 3. Go to **Services** -> **Create service** (e.g. `alpha`) and copy the one-time `cg_live_...` API key.
 
@@ -55,7 +55,7 @@ Or create a service via CLI:
 
 ```bash
 set -a; source .env; set +a
-curl -s -X POST http://localhost:3060/admin/services \
+curl -s -X POST http://localhost:3060/hedwig/admin/services \
   -H "Authorization: Bearer $HEDWIG_ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"service":"alpha","description":"My App"}'

@@ -221,7 +221,7 @@ func TestReplaceAndDeleteAreServiceScoped(t *testing.T) {
 func TestAdminServiceLifecycleAndKeyHashing(t *testing.T) {
 	store := newTestMemStore()
 	h := gateway.NewServer(store, testLimits(), testAdminToken)
-	status, result, _ := doRequest(t, h, "POST", "/admin/services", `{"service":"new-service","description":"test"}`, testAdminToken)
+	status, result, _ := doRequest(t, h, "POST", "/hedwig/admin/services", `{"service":"new-service","description":"test"}`, testAdminToken)
 	if status != http.StatusCreated {
 		t.Fatalf("create service = %d %v", status, result)
 	}
@@ -233,7 +233,7 @@ func TestAdminServiceLifecycleAndKeyHashing(t *testing.T) {
 	if status, _, _ := doRequest(t, h, "POST", "/hedwig/raw", `{"digits":6}`, key); status != http.StatusOK {
 		t.Fatalf("new key auth = %d", status)
 	}
-	status, rotated, _ := doRequest(t, h, "POST", "/admin/services/new-service/rotate-key", "", testAdminToken)
+	status, rotated, _ := doRequest(t, h, "POST", "/hedwig/admin/services/new-service/rotate-key", "", testAdminToken)
 	if status != http.StatusOK {
 		t.Fatalf("rotate = %d %v", status, rotated)
 	}
@@ -244,7 +244,7 @@ func TestAdminServiceLifecycleAndKeyHashing(t *testing.T) {
 	if status, _, _ := doRequest(t, h, "POST", "/hedwig/raw", `{"digits":6}`, newKey); status != http.StatusOK {
 		t.Fatalf("new key after rotation = %d", status)
 	}
-	if status, _, _ := doRequest(t, h, "DELETE", "/admin/services/new-service", "", testAdminToken); status != http.StatusNoContent {
+	if status, _, _ := doRequest(t, h, "DELETE", "/hedwig/admin/services/new-service", "", testAdminToken); status != http.StatusNoContent {
 		t.Fatalf("revoke = %d", status)
 	}
 	if status, _, _ := doRequest(t, h, "POST", "/hedwig/raw", `{"digits":6}`, newKey); status != http.StatusUnauthorized {
@@ -254,10 +254,10 @@ func TestAdminServiceLifecycleAndKeyHashing(t *testing.T) {
 
 func TestAdminRoutesRequireAdminCredential(t *testing.T) {
 	h := gateway.NewServer(newTestMemStore(), testLimits(), testAdminToken)
-	if status, _, _ := doRequest(t, h, "GET", "/admin/services", "", testAlphaKey); status != http.StatusUnauthorized {
+	if status, _, _ := doRequest(t, h, "GET", "/hedwig/admin/services", "", testAlphaKey); status != http.StatusUnauthorized {
 		t.Fatalf("service key accessed admin = %d", status)
 	}
-	if status, _, _ := doRequest(t, h, "GET", "/metrics", "", testAlphaKey); status != http.StatusUnauthorized {
+	if status, _, _ := doRequest(t, h, "GET", "/hedwig/metrics", "", testAlphaKey); status != http.StatusUnauthorized {
 		t.Fatalf("service key accessed metrics = %d", status)
 	}
 }
@@ -267,12 +267,12 @@ func TestMetricsEndpointReportsZeroInFlight(t *testing.T) {
 	if status, _ := serviceRequest(t, h, "POST", "/hedwig/raw", `{"digits":6}`); status != http.StatusOK {
 		t.Fatal(status)
 	}
-	status, _, _ := doRequest(t, h, "GET", "/metrics", "", testAdminToken)
+	status, _, _ := doRequest(t, h, "GET", "/hedwig/metrics", "", testAdminToken)
 	if status != http.StatusOK {
 		t.Fatalf("metrics = %d", status)
 	}
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest("GET", "/metrics", nil)
+	req := httptest.NewRequest("GET", "/hedwig/metrics", nil)
 	req.Header.Set("Authorization", "Bearer "+testAdminToken)
 	h.ServeHTTP(rec, req)
 	if !strings.Contains(rec.Body.String(), "hedwig_http_requests_in_flight 0") {
@@ -326,7 +326,7 @@ func TestJSONResponseIsNotCached(t *testing.T) {
 
 func TestNoSensitiveFieldsInServiceListing(t *testing.T) {
 	h := gateway.NewServer(newTestMemStore(), testLimits(), testAdminToken)
-	status, result, _ := doRequest(t, h, "GET", "/admin/services", "", testAdminToken)
+	status, result, _ := doRequest(t, h, "GET", "/hedwig/admin/services", "", testAdminToken)
 	if status != http.StatusOK {
 		t.Fatal(status)
 	}
@@ -657,7 +657,7 @@ func TestSendEmailLogsMaskAddressAndOmitCodeAndMetricsRouteIsConstant(t *testing
 	}
 
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req := httptest.NewRequest(http.MethodGet, "/hedwig/metrics", nil)
 	req.Header.Set("Authorization", "Bearer "+testAdminToken)
 	h.ServeHTTP(rec, req)
 	metricsBody := rec.Body.String()

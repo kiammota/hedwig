@@ -98,7 +98,7 @@ func TestOneRequestWhatsAppSendWithEvolutionAndValidate(t *testing.T) {
 	}
 
 	// Webhook updates delivery status and connection state.
-	whBad := httptest.NewRequest(http.MethodPost, "/webhooks/evolution", bytes.NewBufferString(`{}`))
+	whBad := httptest.NewRequest(http.MethodPost, "/hedwig/webhooks/evolution", bytes.NewBufferString(`{}`))
 	whBad.Header.Set("X-Hedwig-Webhook-Secret", "wrong")
 	whBadRec := httptest.NewRecorder()
 	h.ServeHTTP(whBadRec, whBad)
@@ -106,7 +106,7 @@ func TestOneRequestWhatsAppSendWithEvolutionAndValidate(t *testing.T) {
 		t.Fatalf("expected 401 on bad webhook secret, got %d", whBadRec.Code)
 	}
 
-	whOK := httptest.NewRequest(http.MethodPost, "/webhooks/evolution", bytes.NewBufferString(`{
+	whOK := httptest.NewRequest(http.MethodPost, "/hedwig/webhooks/evolution", bytes.NewBufferString(`{
 		"event": "messages.update",
 		"instance": "my-secret-instance",
 		"apikey": "inst-key-secret",
@@ -129,7 +129,7 @@ func TestOneRequestWhatsAppSendWithEvolutionAndValidate(t *testing.T) {
 	}
 
 	// Connection update sets gauge to 0 and never leaks instance name or secrets.
-	whConn := httptest.NewRequest(http.MethodPost, "/webhooks/evolution", bytes.NewBufferString(`{
+	whConn := httptest.NewRequest(http.MethodPost, "/hedwig/webhooks/evolution", bytes.NewBufferString(`{
 		"event": "connection.update",
 		"instance": "my-secret-instance",
 		"data": {"state": "close"}
@@ -141,7 +141,7 @@ func TestOneRequestWhatsAppSendWithEvolutionAndValidate(t *testing.T) {
 		t.Fatalf("connection.update = %d", whConnRec.Code)
 	}
 
-	mReq := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	mReq := httptest.NewRequest(http.MethodGet, "/hedwig/metrics", nil)
 	mReq.Header.Set("Authorization", "Bearer "+testAdminToken)
 	mRec := httptest.NewRecorder()
 	h.ServeHTTP(mRec, mReq)
@@ -150,7 +150,7 @@ func TestOneRequestWhatsAppSendWithEvolutionAndValidate(t *testing.T) {
 	}
 
 	// Console overview & settings must never contain instance name or secrets.
-	for _, path := range []string{"/console/api/overview", "/console/api/settings"} {
+	for _, path := range []string{"/hedwig/console/api/overview", "/hedwig/console/api/settings"} {
 		cReq := httptest.NewRequest(http.MethodGet, path, nil)
 		cReq.Header.Set("Authorization", "Bearer "+testAdminToken)
 		cRec := httptest.NewRecorder()

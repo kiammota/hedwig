@@ -58,7 +58,10 @@ func main() {
 }
 
 func run() error {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	consoleLogs := gateway.NewConsoleLogBuffer(500)
+	defaultLogger := slog.Default()
+	slog.SetDefault(slog.New(gateway.NewConsoleLogHandler(consoleLogs, defaultLogger.Handler())))
+	defer slog.SetDefault(defaultLogger)
 
 	cfgPathRes, err := config.ResolveConfigPath()
 	if err != nil {
@@ -142,6 +145,7 @@ func run() error {
 	opts := []gateway.Option{
 		gateway.WithTemplates(templates),
 		gateway.WithBuildType(buildType),
+		gateway.WithConsoleLogs(consoleLogs),
 	}
 
 	smtpCfg, err := config.LoadSMTPFromEnv()

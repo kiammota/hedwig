@@ -5,6 +5,7 @@ import { icons } from "./icons.js";
 import { renderDashboardPage } from "./pages/dashboard.js";
 import { renderDeliveriesPage } from "./pages/deliveries.js";
 import { renderLoginPage } from "./pages/login.js";
+import { renderLogsPage } from "./pages/logs.js";
 import { renderServicesPage } from "./pages/services.js";
 import { renderSettingsPage } from "./pages/settings.js";
 import { renderTemplatesPage } from "./pages/templates.js";
@@ -16,6 +17,7 @@ const ROUTES = [
   { key: "whatsapp", label: "WhatsApp", path: "#/whatsapp", icon: icons.whatsapp },
   { key: "templates", label: "Templates", path: "#/templates", icon: icons.templates },
   { key: "deliveries", label: "Deliveries", path: "#/deliveries", icon: icons.deliveries },
+  { key: "logs", label: "Logs", path: "#/logs", icon: icons.logs },
   { key: "settings", label: "Settings", path: "#/settings", icon: icons.settings },
 ];
 
@@ -36,6 +38,12 @@ export function parseHashRoute(hashStr = window.location.hash) {
 
 let sidebarOpen = false;
 
+const NAV_GROUPS = [
+  { label: "Workspace", keys: ["dashboard", "services", "whatsapp", "templates"] },
+  { label: "Operations", keys: ["deliveries", "logs"] },
+  { label: "System", keys: ["settings"] },
+];
+
 function renderShell(appRoot, activeRoute, username, adminAuthorized) {
   const routeObj = ROUTES.find((r) => r.key === activeRoute) || ROUTES[0];
   appRoot.innerHTML = `
@@ -44,39 +52,60 @@ function renderShell(appRoot, activeRoute, username, adminAuthorized) {
       <aside class="sidebar ${sidebarOpen ? "open" : ""}" id="sidebar">
         <div class="sidebar-brand">
           <div class="brand-mark">${icons.hedwig()}</div>
-          <div>
+          <div class="brand-copy">
             <div class="brand-title">Hedwig</div>
-            <div class="brand-sub">Web Console</div>
+            <div class="brand-sub">API Console</div>
           </div>
         </div>
+        <div class="sidebar-instance">
+          <span class="instance-dot" aria-hidden="true"></span>
+          <span>SERVICE INSTANCE</span>
+        </div>
         <nav class="sidebar-nav" aria-label="Primary">
-          ${ROUTES.map((r) => `
-            <a class="nav-item ${r.key === activeRoute ? "active" : ""}" href="${r.path}" data-nav="${r.key}">
-              ${r.icon()}
-              <span>${escapeHTML(r.label)}</span>
-            </a>
-          `).join("")}
+          ${NAV_GROUPS.map((group) => {
+            const items = group.keys.map((key) => ROUTES.find((route) => route.key === key)).filter(Boolean);
+            return `
+              <section class="nav-group">
+                <div class="nav-group-label">${escapeHTML(group.label)}</div>
+                ${items.map((r) => `
+                  <a class="nav-item ${r.key === activeRoute ? "active" : ""}" href="${r.path}" data-nav="${r.key}" ${r.key === activeRoute ? 'aria-current="page"' : ""}>
+                    ${r.icon()}
+                    <span>${escapeHTML(r.label)}</span>
+                  </a>
+                `).join("")}
+              </section>
+            `;
+          }).join("")}
         </nav>
         <div class="sidebar-footer">
-          <div class="user-chip" style="margin-bottom:6px;">Signed in as <strong>${escapeHTML(username)}</strong></div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px;font-size:11.5px;color:var(--text-muted);">
-            <span>Admin: <strong>${adminAuthorized ? "Unlocked" : "Read-only"}</strong></span>
-            ${adminAuthorized ? `<button type="button" class="btn btn-sm" id="btn-lock-admin" style="padding:2px 8px;font-size:11px;">Lock</button>` : ""}
+          <div class="account-row">
+            <div class="account-avatar">${escapeHTML((username || "A").slice(0, 1).toUpperCase())}</div>
+            <div class="account-copy">
+              <strong>${escapeHTML(username)}</strong>
+              <span>${adminAuthorized ? "Administrator" : "Console session"}</span>
+            </div>
           </div>
-          <button type="button" class="btn btn-sm" id="btn-logout" style="width:100%;">
-            ${icons.logout()} Sign out
-          </button>
+          <div class="account-actions">
+            ${adminAuthorized ? `<button type="button" class="btn btn-quiet btn-sm" id="btn-lock-admin">Lock admin</button>` : `<span class="access-state">Read only</span>`}
+            <button type="button" class="btn btn-quiet btn-sm" id="btn-logout">${icons.logout()} Sign out</button>
+          </div>
         </div>
       </aside>
       <div class="main-area">
         <header class="topbar">
           <div class="topbar-left">
-            <button type="button" class="btn btn-sm mobile-menu-btn" id="btn-menu" aria-label="Toggle menu">
+            <button type="button" class="btn btn-secondary btn-sm mobile-menu-btn" id="btn-menu" aria-label="Toggle menu">
               ${icons.menu()}
             </button>
-            <h1 class="page-title">${escapeHTML(routeObj.label)}</h1>
+            <div class="topbar-heading">
+              <span class="topbar-kicker">HEDWIG / CONSOLE</span>
+              <h1 class="page-title">${escapeHTML(routeObj.label)}</h1>
+            </div>
           </div>
-          <button type="button" class="btn btn-sm" id="btn-refresh">${icons.refresh()} Refresh</button>
+          <div class="topbar-actions">
+            <span class="topbar-access ${adminAuthorized ? "is-admin" : ""}">${adminAuthorized ? "ADMIN ACCESS" : "READ ONLY"}</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh">${icons.refresh()} Refresh</button>
+          </div>
         </header>
         <main class="content" id="page-content"></main>
       </div>
@@ -148,6 +177,9 @@ async function renderCurrentView() {
       break;
     case "deliveries":
       await renderDeliveriesPage(content, query);
+      break;
+    case "logs":
+      await renderLogsPage(content);
       break;
     case "settings":
       await renderSettingsPage(content);

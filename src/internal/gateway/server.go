@@ -35,6 +35,7 @@ type serverOptions struct {
 	consoleUsername  string
 	consolePassword  string
 	consoleDiag      ConsoleDiagnostics
+	logBuffer        *ConsoleLogBuffer
 	buildType        string
 }
 
@@ -101,6 +102,11 @@ func WithEvolutionHealth(h *evolution.HealthCache) Option {
 	}
 }
 
+// WithConsoleLogs attaches the in-memory application log buffer to the console.
+func WithConsoleLogs(buffer *ConsoleLogBuffer) Option {
+	return func(o *serverOptions) { o.logBuffer = buffer }
+}
+
 // WithBuildType sets the gateway build type ("dev" or "release", defaulting to "release").
 func WithBuildType(buildType string) Option {
 	return func(o *serverOptions) {
@@ -133,6 +139,7 @@ type server struct {
 	catalogInspector core.CatalogInspector
 	consoleSessions  *consoleSessionManager
 	consoleDiag      ConsoleDiagnostics
+	logBuffer        *ConsoleLogBuffer
 	buildType        string
 }
 
@@ -172,6 +179,7 @@ func NewServer(store core.Store, limits core.Limits, adminToken string, opts ...
 		catalogInspector: cfg.catalogInspector,
 		consoleSessions:  newConsoleSessionManager(cfg.consoleUsername, cfg.consolePassword, cfg.now),
 		consoleDiag:      cfg.consoleDiag,
+		logBuffer:        cfg.logBuffer,
 		buildType:        cfg.buildType,
 	}
 
@@ -196,6 +204,7 @@ func NewServer(store core.Store, limits core.Limits, adminToken string, opts ...
 	mux.HandleFunc("POST /hedwig/console/api/logout", s.consoleLogout)
 	mux.HandleFunc("GET /hedwig/console/api/session", s.consoleSessionStatus)
 	mux.HandleFunc("GET /hedwig/console/api/overview", s.consoleOverview)
+	mux.HandleFunc("GET /hedwig/console/api/logs", s.consoleLogs)
 	mux.HandleFunc("GET /hedwig/console/api/templates", s.consoleTemplates)
 	mux.HandleFunc("POST /hedwig/console/api/templates/validate", s.consoleValidateTemplate)
 	mux.HandleFunc("GET /hedwig/console/api/deliveries", s.consoleListDeliveries)

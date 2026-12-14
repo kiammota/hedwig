@@ -1,6 +1,6 @@
 module hedwig
 
-go 1.26
+go 1.26.10
 
 require (
 	github.com/wneessen/go-mail v0.8.2

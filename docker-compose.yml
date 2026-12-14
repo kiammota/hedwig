@@ -4,7 +4,14 @@ services:
   mongo-tls-init:
     image: alpine:3.22
     restart: "no"
-    command: ["/bin/sh", "/scripts/generate-dev-mongo-tls.sh"]
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        if [ "${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then
+          exit 0;
+        fi;
+        tr -d '\r' < /scripts/generate-dev-mongo-tls.sh | /bin/sh
     volumes:
       - ./scripts/generate-dev-mongo-tls.sh:/scripts/generate-dev-mongo-tls.sh:ro
       - mongo_tls_ca:/ca
@@ -18,7 +25,7 @@ services:
       - /bin/sh
       - -c
       - >-
-        if [ "$${HEDWIG_MONGO_TLS:-true}" = "false" ]; then
+        if [ "${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then
           exec docker-entrypoint.sh mongod --auth --bind_ip_all;
         else
           exec docker-entrypoint.sh mongod --auth --bind_ip_all
@@ -30,7 +37,7 @@ services:
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${HEDWIG_MONGO_USER:-hedwig}
       MONGO_INITDB_ROOT_PASSWORD: ${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}
-      HEDWIG_MONGO_TLS: ${HEDWIG_MONGO_TLS:-true}
+      HEDWIG_MONGO_ENABLE_TLS: ${HEDWIG_MONGO_ENABLE_TLS:-true}
     volumes:
       - mongodb_data:/data/db
       - mongo_tls_server:/run/mongodb-tls:ro
@@ -42,16 +49,16 @@ services:
       test:
         - CMD-SHELL
         - >-
-          if [ "$${HEDWIG_MONGO_TLS:-true}" = "false" ]; then
-            mongosh --quiet --host localhost:27017
-              --username "$${MONGO_INITDB_ROOT_USERNAME}"
-              --password "$${MONGO_INITDB_ROOT_PASSWORD}"
+          if [ "${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then
+            mongosh --quiet --host 127.0.0.1:27017
+              --username "${HEDWIG_MONGO_USER:-hedwig}"
+              --password "${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}"
               --authenticationDatabase admin --eval "db.adminCommand('ping').ok";
           else
             mongosh --quiet --tls --tlsCAFile /run/mongodb-ca/ca.pem
-              --host localhost:27017
-              --username "$${MONGO_INITDB_ROOT_USERNAME}"
-              --password "$${MONGO_INITDB_ROOT_PASSWORD}"
+              --host 127.0.0.1:27017
+              --username "${HEDWIG_MONGO_USER:-hedwig}"
+              --password "${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}"
               --authenticationDatabase admin --eval "db.adminCommand('ping').ok";
           fi
       interval: 5s
@@ -65,10 +72,23 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:3060:3060"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        if [ -z "$${MONGODB_URI:-}" ]; then
+          if [ "${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then
+            export MONGODB_URI="mongodb://${HEDWIG_MONGO_USER:-hedwig}:${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}@mongodb:27017/hedwig?authSource=admin&serverSelectionTimeoutMS=5000";
+          else
+            export MONGODB_URI="mongodb://${HEDWIG_MONGO_USER:-hedwig}:${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}@mongodb:27017/hedwig?authSource=admin&tls=true&tlsCAFile=/run/mongodb-ca/ca.pem&serverSelectionTimeoutMS=5000";
+          fi;
+        fi;
+        exec ./hedwig serve
     environment:
       HEDWIG_ADDR: "${HEDWIG_ADDR:-:3060}"
       HEDWIG_ADMIN_TOKEN: ${HEDWIG_ADMIN_TOKEN:?Set HEDWIG_ADMIN_TOKEN in .env}
-      MONGODB_URI: "${MONGODB_URI:-mongodb://${HEDWIG_MONGO_USER:-hedwig}:${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}@mongodb:27017/hedwig?authSource=admin&tls=true&tlsCAFile=/run/mongodb-ca/ca.pem&serverSelectionTimeoutMS=5000}"
+      HEDWIG_MONGO_ENABLE_TLS: "${HEDWIG_MONGO_ENABLE_TLS:-true}"
+      MONGODB_URI: "${MONGODB_URI:-}"
       HEDWIG_WHATSAPP_ACCESS_TOKEN: "${HEDWIG_WHATSAPP_ACCESS_TOKEN:-}"
       HEDWIG_WHATSAPP_PHONE_NUMBER_ID: "${HEDWIG_WHATSAPP_PHONE_NUMBER_ID:-}"
       HEDWIG_WHATSAPP_WABA_ID: "${HEDWIG_WHATSAPP_WABA_ID:-}"

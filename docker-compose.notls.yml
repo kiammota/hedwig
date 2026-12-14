@@ -1,8 +1,12 @@
 services:
+  mongo-tls-init:
+    environment:
+      HEDWIG_MONGO_ENABLE_TLS: "false"
+
   mongodb:
     environment:
-      HEDWIG_MONGO_TLS: "false"
+      HEDWIG_MONGO_ENABLE_TLS: "false"
 
   hedwig-api:
     environment:
-      MONGODB_URI: "mongodb://${HEDWIG_MONGO_USER:-hedwig}:${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}@mongodb:27017/hedwig?authSource=admin&serverSelectionTimeoutMS=5000"
+      HEDWIG_MONGO_ENABLE_TLS: "false"

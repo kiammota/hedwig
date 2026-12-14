@@ -27,7 +27,7 @@ Standard stack (MongoDB with TLS):
 docker compose up -d --build
 ```
 
-Local stack without MongoDB TLS (faster for local dev):
+Local stack without MongoDB TLS (set `HEDWIG_MONGO_ENABLE_TLS=false` in `.env`, or use the override file):
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.notls.yml up -d --build

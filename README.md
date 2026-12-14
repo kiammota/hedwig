@@ -78,6 +78,7 @@ All responses are JSON (except `GET /webhooks/whatsapp` challenge and `GET /metr
 | Variable | Required | Purpose |
 |---|---|---|
 | `MONGODB_URI` | Yes | Authenticated MongoDB URI. Set automatically by Docker Compose |
+| `HEDWIG_MONGO_ENABLE_TLS` | No | Enable/disable MongoDB TLS in Docker Compose (`true` by default; set `false` to disable) |
 | `HEDWIG_ADMIN_TOKEN` | Yes | Administrative secret, at least 32 characters |
 | `HEDWIG_ADDR` | No | HTTP listen address (default `:3060`) |
 | `HEDWIG_CONFIG` | No | Alternate path to `hedwig.toml` |

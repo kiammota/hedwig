@@ -3,10 +3,6 @@ services:
     environment:
       HEDWIG_MONGO_TLS: "false"
 
-  mongo-bootstrap:
-    environment:
-      MONGO_TLS: "false"
-
   hedwig-api:
     environment:
-      MONGODB_URI: "mongodb://${HEDWIG_MONGO_USER:?Set HEDWIG_MONGO_USER in .env}:${HEDWIG_MONGO_PASSWORD:?Set HEDWIG_MONGO_PASSWORD in .env}@mongodb:27017/hedwig?authSource=hedwig&serverSelectionTimeoutMS=5000"
+      MONGODB_URI: "mongodb://${HEDWIG_MONGO_USER:-hedwig}:${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}@mongodb:27017/hedwig?authSource=admin&serverSelectionTimeoutMS=5000"

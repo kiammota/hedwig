@@ -1,33 +1,14 @@
-# MongoDB User Bootstrap
+# Dedicated MongoDB Setup
 
-The Docker Compose stack uses `scripts/bootstrap-mongo.sh` to create and verify the MongoDB users required by Hedwig API. The script is mounted read-only into the one-shot `mongo-bootstrap` container and runs after the MongoDB container has started.
+The Docker Compose stack provisions a dedicated `mongo:8.0` instance exclusively for Hedwig using MongoDB's native `MONGO_INITDB_ROOT_USERNAME` and `MONGO_INITDB_ROOT_PASSWORD` initialization.
 
-## Users created
+## Credentials
 
-| User | Authentication database | Permissions |
+| Variable | Default | Notes |
 | --- | --- | --- |
-| `MONGO_ROOT_USERNAME` | `admin` | MongoDB `root` role; used only for administration and provisioning |
-| `HEDWIG_MONGO_USER` | `hedwig` | `readWrite` on `hedwig` only; used by Hedwig API |
+| `HEDWIG_MONGO_USER` | `hedwig` | Dedicated MongoDB username for Hedwig (authenticated against `admin`) |
+| `HEDWIG_MONGO_PASSWORD` | Same as `HEDWIG_MONGO_USER` | Dedicated MongoDB password; set a strong secret in production |
 
-The bootstrap container shares the MongoDB network namespace and connects through `localhost`. On a fresh data volume, MongoDB's localhost exception allows the script to create the first administrator. It then authenticates as that administrator, creates or updates the application user, and verifies the application credentials.
+## Existing volumes
 
-## Idempotency and existing data
-
-The script can run on every Compose startup:
-
-- If the configured administrator credentials work, it reuses that administrator.
-- If no administrator exists yet, it attempts first-user creation through the localhost exception.
-- If an administrator already exists but the configured credentials are wrong, bootstrap fails instead of silently changing or replacing existing access.
-- The application user is created when missing, or updated to match the configured application password and least-privilege role.
-
-The script does not delete databases, users, or Docker volumes. Do not use `docker compose down -v` as a troubleshooting step unless you intentionally want to delete persistent data.
-
-## Troubleshooting
-
-Inspect the bootstrap output with:
-
-```bash
-docker compose logs --no-color mongo-bootstrap
-```
-
-The script logs progress messages only; it does not print environment variables or passwords. If bootstrap reports that administrator authentication failed, verify `MONGO_ROOT_USERNAME` and `MONGO_ROOT_PASSWORD` against the existing MongoDB data volume. Do not replace the volume to work around a credential mismatch.
+MongoDB only reads `MONGO_INITDB_ROOT_*` when initializing an empty `mongodb_data` volume. If you change `HEDWIG_MONGO_USER` or `HEDWIG_MONGO_PASSWORD` after the first boot, update the user inside MongoDB or recreate the volume intentionally (`docker compose down -v`, which deletes persisted data).

@@ -3,6 +3,7 @@ package mongo
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -422,4 +423,122 @@ func (s *Store) MarkDeliveryReportedByProviderID(ctx context.Context, providerMs
 		return core.Delivery{}, false, findErr
 	}
 	return existing, false, nil
+}
+
+func (s *Store) GetDeliveryByID(ctx context.Context, id string) (core.Delivery, bool, error) {
+	var d core.Delivery
+	err := s.deliveries.FindOne(ctx, bson.D{{Key: "_id", Value: id}}).Decode(&d)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return core.Delivery{}, false, nil
+	}
+	if err != nil {
+		return core.Delivery{}, false, err
+	}
+	return d, true, nil
+}
+
+func (s *Store) ListDeliveries(ctx context.Context, filter core.DeliveryFilter) (core.DeliveryPage, error) {
+	query := bson.D{}
+	if filter.Service != "" {
+		query = append(query, bson.E{Key: "service", Value: filter.Service})
+	}
+	if filter.Channel != "" {
+		query = append(query, bson.E{Key: "channel", Value: filter.Channel})
+	}
+	if filter.Status != "" {
+		query = append(query, bson.E{Key: "status", Value: filter.Status})
+	}
+	if q := strings.TrimSpace(filter.Query); q != "" {
+		query = append(query, bson.E{Key: "_id", Value: q})
+	}
+
+	total, err := s.deliveries.CountDocuments(ctx, query)
+	if err != nil {
+		return core.DeliveryPage{}, err
+	}
+	page := filter.Page
+	if page < 1 {
+		page = 1
+	}
+	pageSize := filter.PageSize
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	totalPages := int((total + int64(pageSize) - 1) / int64(pageSize))
+	if totalPages == 0 {
+		totalPages = 1
+	}
+	skip := int64((page - 1) * pageSize)
+	opts := options.Find().
+		SetSort(bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}).
+		SetSkip(skip).
+		SetLimit(int64(pageSize))
+
+	cur, err := s.deliveries.Find(ctx, query, opts)
+	if err != nil {
+		return core.DeliveryPage{}, err
+	}
+	defer cur.Close(ctx)
+
+	var items []core.Delivery
+	if err := cur.All(ctx, &items); err != nil {
+		return core.DeliveryPage{}, err
+	}
+	return core.DeliveryPage{
+		Items:      items,
+		Total:      total,
+		Page:       page,
+		PageSize:   pageSize,
+		TotalPages: totalPages,
+	}, nil
+}
+
+func (s *Store) SummarizeDeliveries(ctx context.Context, recentFailLimit int) (core.DeliverySummary, error) {
+	sum := core.DeliverySummary{
+		ByStatus: make(map[core.DeliveryStatus]int64),
+	}
+
+	cur, err := s.deliveries.Aggregate(ctx, mongo.Pipeline{
+		{{Key: "$group", Value: bson.D{
+			{Key: "_id", Value: "$status"},
+			{Key: "count", Value: bson.D{{Key: "$sum", Value: 1}}},
+		}}},
+	})
+	if err != nil {
+		return core.DeliverySummary{}, err
+	}
+	defer cur.Close(ctx)
+
+	for cur.Next(ctx) {
+		var row struct {
+			Status core.DeliveryStatus `bson:"_id"`
+			Count  int64               `bson:"count"`
+		}
+		if err := cur.Decode(&row); err != nil {
+			return core.DeliverySummary{}, err
+		}
+		sum.ByStatus[row.Status] = row.Count
+		sum.Total += row.Count
+	}
+	if err := cur.Err(); err != nil {
+		return core.DeliverySummary{}, err
+	}
+
+	if recentFailLimit < 1 {
+		recentFailLimit = 10
+	}
+	failCur, err := s.deliveries.Find(
+		ctx,
+		bson.D{{Key: "status", Value: bson.D{{Key: "$in", Value: bson.A{core.StatusFailed, core.StatusReported}}}}},
+		options.Find().SetSort(bson.D{{Key: "updated_at", Value: -1}}).SetLimit(int64(recentFailLimit)),
+	)
+	if err != nil {
+		return core.DeliverySummary{}, err
+	}
+	defer failCur.Close(ctx)
+
+	if err := failCur.All(ctx, &sum.RecentFails); err != nil {
+		return core.DeliverySummary{}, err
+	}
+	return sum, nil
 }

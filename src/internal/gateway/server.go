@@ -17,7 +17,10 @@ import (
 	"codegen/internal/core"
 )
 
-const serviceContextKey contextKey = "codegen-service"
+const (
+	serviceContextKey     contextKey = "codegen-service"
+	consoleUserContextKey contextKey = "hedwig-console-user"
+)
 
 type contextKey string
 
@@ -25,17 +28,41 @@ type contextKey string
 type Option func(*serverOptions)
 
 type serverOptions struct {
-	templates     core.TemplateResolver
-	emailSender   core.Sender
-	waSender      core.Sender
-	waAppSecret   string
-	waVerifyToken string
-	now           func() time.Time
+	templates        core.TemplateResolver
+	emailSender      core.Sender
+	waSender         core.Sender
+	waAppSecret      string
+	waVerifyToken    string
+	now              func() time.Time
+	catalogInspector core.CatalogInspector
+	consoleUsername  string
+	consolePassword  string
+	consoleDiag      ConsoleDiagnostics
 }
 
 // WithTemplates sets the template resolver for delivery channels.
 func WithTemplates(t core.TemplateResolver) Option {
-	return func(o *serverOptions) { o.templates = t }
+	return func(o *serverOptions) {
+		o.templates = t
+		if ci, ok := t.(core.CatalogInspector); ok {
+			o.catalogInspector = ci
+		}
+	}
+}
+
+// WithConsoleAuth configures administrator credentials for the web console.
+func WithConsoleAuth(username, password string) Option {
+	return func(o *serverOptions) {
+		o.consoleUsername = username
+		o.consolePassword = password
+	}
+}
+
+// WithConsoleDiagnostics provides non-secret installation metadata for the web console.
+func WithConsoleDiagnostics(diag ConsoleDiagnostics) Option {
+	return func(o *serverOptions) {
+		o.consoleDiag = diag
+	}
 }
 
 // WithEmailSender sets the outbound email sender.
@@ -62,15 +89,18 @@ func WithClock(now func() time.Time) Option {
 }
 
 type server struct {
-	codes         *core.Codes
-	services      *core.Services
-	deliveries    *core.Deliveries
-	limits        core.Limits
-	adminToken    string
-	waAppSecret   string
-	waVerifyToken string
-	now           func() time.Time
-	metrics       *requestMetrics
+	codes            *core.Codes
+	services         *core.Services
+	deliveries       *core.Deliveries
+	limits           core.Limits
+	adminToken       string
+	waAppSecret      string
+	waVerifyToken    string
+	now              func() time.Time
+	metrics          *requestMetrics
+	catalogInspector core.CatalogInspector
+	consoleSessions  *consoleSessionManager
+	consoleDiag      ConsoleDiagnostics
 }
 
 // NewServer constructs the HTTP handler with all routes, auth, and observability middleware.
@@ -86,15 +116,18 @@ func NewServer(store core.Store, limits core.Limits, adminToken string, opts ...
 	}
 
 	s := &server{
-		codes:         core.NewCodes(store, limits, cfg.now),
-		services:      core.NewServices(store, cfg.now),
-		deliveries:    core.NewDeliveries(store, store, store, cfg.templates, cfg.emailSender, cfg.waSender, limits, cfg.now),
-		limits:        limits,
-		adminToken:    adminToken,
-		waAppSecret:   cfg.waAppSecret,
-		waVerifyToken: cfg.waVerifyToken,
-		now:           cfg.now,
-		metrics:       newRequestMetrics(),
+		codes:            core.NewCodes(store, limits, cfg.now),
+		services:         core.NewServices(store, cfg.now),
+		deliveries:       core.NewDeliveries(store, store, store, cfg.templates, cfg.emailSender, cfg.waSender, limits, cfg.now),
+		limits:           limits,
+		adminToken:       adminToken,
+		waAppSecret:      cfg.waAppSecret,
+		waVerifyToken:    cfg.waVerifyToken,
+		now:              cfg.now,
+		metrics:          newRequestMetrics(),
+		catalogInspector: cfg.catalogInspector,
+		consoleSessions:  newConsoleSessionManager(cfg.consoleUsername, cfg.consolePassword, cfg.now),
+		consoleDiag:      cfg.consoleDiag,
 	}
 
 	mux := http.NewServeMux()
@@ -113,6 +146,18 @@ func NewServer(store core.Store, limits core.Limits, adminToken string, opts ...
 	mux.HandleFunc("DELETE /admin/services/{service}", s.revokeService)
 	mux.HandleFunc("GET /webhooks/whatsapp", s.whatsappWebhookVerify)
 	mux.HandleFunc("POST /webhooks/whatsapp", s.whatsappWebhookReceive)
+	mux.HandleFunc("POST /console/api/login", s.consoleLogin)
+	mux.HandleFunc("POST /console/api/logout", s.consoleLogout)
+	mux.HandleFunc("GET /console/api/session", s.consoleSessionStatus)
+	mux.HandleFunc("GET /console/api/overview", s.consoleOverview)
+	mux.HandleFunc("GET /console/api/templates", s.consoleTemplates)
+	mux.HandleFunc("POST /console/api/templates/validate", s.consoleValidateTemplate)
+	mux.HandleFunc("GET /console/api/deliveries", s.consoleListDeliveries)
+	mux.HandleFunc("GET /console/api/deliveries/{delivery_id}", s.consoleGetDelivery)
+	mux.HandleFunc("GET /console/api/settings", s.consoleSettings)
+	staticHandler := newConsoleStaticHandler()
+	mux.Handle("GET /{$}", staticHandler)
+	mux.Handle("GET /assets/", staticHandler)
 	return withObservability(s.withAuth(mux), s.metrics)
 }
 
@@ -132,20 +177,47 @@ func secureEqual(a, b string) bool {
 
 func (s *server) withAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Public health check and Meta webhook endpoints bypass bearer-token auth.
-		if (r.Method == http.MethodGet && r.URL.Path == "/codegen") || r.URL.Path == "/webhooks/whatsapp" {
+		// Public health check, Meta webhook endpoints, console static assets, and console login bypass bearer auth.
+		if (r.Method == http.MethodGet && (r.URL.Path == "/codegen" || r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/assets/"))) ||
+			r.URL.Path == "/webhooks/whatsapp" ||
+			(r.Method == http.MethodPost && r.URL.Path == "/console/api/login") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/console/api/logout" {
+			if r.Header.Get("X-Requested-With") != "HedwigConsole" && bearerToken(r) == "" {
+				writeError(w, http.StatusForbidden, "missing csrf header")
+				return
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
 		token := bearerToken(r)
-		if strings.HasPrefix(r.URL.Path, "/admin/") || r.URL.Path == "/metrics" {
-			if token == "" || !secureEqual(token, s.adminToken) {
+		if strings.HasPrefix(r.URL.Path, "/admin/") || strings.HasPrefix(r.URL.Path, "/console/api/") || r.URL.Path == "/metrics" {
+			authenticated := false
+			consoleUser := ""
+			if token != "" && secureEqual(token, s.adminToken) {
+				authenticated = true
+				consoleUser = "admin-token"
+			} else if c, err := r.Cookie(consoleSessionCookieName); err == nil {
+				if user, ok := s.consoleSessions.validate(c.Value); ok {
+					if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("X-Requested-With") != "HedwigConsole" {
+						writeError(w, http.StatusForbidden, "missing csrf header")
+						return
+					}
+					authenticated = true
+					consoleUser = user
+				}
+			}
+			if !authenticated {
 				w.Header().Set("WWW-Authenticate", "Bearer")
 				writeError(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
 			r.Header.Set("X-Codegen-Internal-Service", "admin")
-			r = r.WithContext(context.WithValue(r.Context(), serviceContextKey, "admin"))
+			ctx := context.WithValue(r.Context(), serviceContextKey, "admin")
+			ctx = context.WithValue(ctx, consoleUserContextKey, consoleUser)
+			r = r.WithContext(ctx)
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -173,6 +245,11 @@ func (s *server) withAuth(next http.Handler) http.Handler {
 func serviceFromContext(ctx context.Context) string {
 	service, _ := ctx.Value(serviceContextKey).(string)
 	return service
+}
+
+func consoleUserFromContext(ctx context.Context) string {
+	user, _ := ctx.Value(consoleUserContextKey).(string)
+	return user
 }
 
 func (s *server) health(w http.ResponseWriter, r *http.Request) {

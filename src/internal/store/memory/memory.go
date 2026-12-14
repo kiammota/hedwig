@@ -3,6 +3,8 @@ package memory
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -304,4 +306,97 @@ func (m *Store) MarkDeliveryReportedByProviderID(_ context.Context, providerMsgI
 	d.UpdatedAt = now
 	m.deliveries[id] = d
 	return d, true, nil
+}
+
+func (m *Store) GetDeliveryByID(_ context.Context, id string) (core.Delivery, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.deliveries[id]
+	if !ok {
+		return core.Delivery{}, false, nil
+	}
+	return d, true, nil
+}
+
+func (m *Store) ListDeliveries(_ context.Context, filter core.DeliveryFilter) (core.DeliveryPage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	var matched []core.Delivery
+	for _, d := range m.deliveries {
+		if filter.Service != "" && d.Service != filter.Service {
+			continue
+		}
+		if filter.Channel != "" && string(d.Channel) != filter.Channel {
+			continue
+		}
+		if filter.Status != "" && string(d.Status) != filter.Status {
+			continue
+		}
+		if filter.Query != "" && !strings.Contains(d.ID, filter.Query) {
+			continue
+		}
+		matched = append(matched, d)
+	}
+	sort.Slice(matched, func(i, j int) bool {
+		if !matched[i].CreatedAt.Equal(matched[j].CreatedAt) {
+			return matched[i].CreatedAt.After(matched[j].CreatedAt)
+		}
+		return matched[i].ID > matched[j].ID
+	})
+
+	total := int64(len(matched))
+	page := filter.Page
+	if page < 1 {
+		page = 1
+	}
+	pageSize := filter.PageSize
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	totalPages := int((total + int64(pageSize) - 1) / int64(pageSize))
+	if totalPages == 0 {
+		totalPages = 1
+	}
+	start := (page - 1) * pageSize
+	if start > len(matched) {
+		start = len(matched)
+	}
+	end := start + pageSize
+	if end > len(matched) {
+		end = len(matched)
+	}
+	items := append([]core.Delivery(nil), matched[start:end]...)
+	return core.DeliveryPage{
+		Items:      items,
+		Total:      total,
+		Page:       page,
+		PageSize:   pageSize,
+		TotalPages: totalPages,
+	}, nil
+}
+
+func (m *Store) SummarizeDeliveries(_ context.Context, recentFailLimit int) (core.DeliverySummary, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	sum := core.DeliverySummary{
+		ByStatus: make(map[core.DeliveryStatus]int64),
+	}
+	var fails []core.Delivery
+	for _, d := range m.deliveries {
+		sum.Total++
+		sum.ByStatus[d.Status]++
+		if d.Status == core.StatusFailed || d.Status == core.StatusReported {
+			fails = append(fails, d)
+		}
+	}
+	sort.Slice(fails, func(i, j int) bool {
+		return fails[i].UpdatedAt.After(fails[j].UpdatedAt)
+	})
+	if recentFailLimit > 0 && len(fails) > recentFailLimit {
+		fails = fails[:recentFailLimit]
+	}
+	sum.RecentFails = fails
+	return sum, nil
 }

@@ -165,3 +165,69 @@ func TestMemoryStoreDeliveries(t *testing.T) {
 		t.Fatalf("regressing transition should be ignored, got ok=%v err=%v", ok, err)
 	}
 }
+
+func TestMemoryStoreListAndSummarizeDeliveries(t *testing.T) {
+	ctx := context.Background()
+	st := memory.New()
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+
+	items := []core.Delivery{
+		{
+			ID:        "dl_00000000000000000000000000000001",
+			Service:   "alpha",
+			Owner:     "u1",
+			Channel:   core.ChannelEmail,
+			Template:  "login",
+			Locale:    "en",
+			Status:    core.StatusDelivered,
+			CreatedAt: now.Add(-2 * time.Minute),
+			UpdatedAt: now.Add(-2 * time.Minute),
+			ExpiresAt: now.Add(5 * time.Minute),
+		},
+		{
+			ID:        "dl_00000000000000000000000000000002",
+			Service:   "beta",
+			Owner:     "u2",
+			Channel:   core.ChannelWhatsApp,
+			Template:  "login",
+			Locale:    "pt-BR",
+			Status:    core.StatusFailed,
+			CreatedAt: now.Add(-1 * time.Minute),
+			UpdatedAt: now.Add(-1 * time.Minute),
+			ExpiresAt: now.Add(5 * time.Minute),
+		},
+		{
+			ID:        "dl_00000000000000000000000000000003",
+			Service:   "alpha",
+			Owner:     "u3",
+			Channel:   core.ChannelWhatsApp,
+			Template:  "login",
+			Locale:    "pt-BR",
+			Status:    core.StatusReported,
+			CreatedAt: now,
+			UpdatedAt: now,
+			ExpiresAt: now.Add(5 * time.Minute),
+		},
+	}
+	for _, d := range items {
+		if err := st.CreateDelivery(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	page, err := st.ListDeliveries(ctx, core.DeliveryFilter{Service: "alpha", Page: 1, PageSize: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != 2 || page.TotalPages != 2 || len(page.Items) != 1 || page.Items[0].ID != "dl_00000000000000000000000000000003" {
+		t.Fatalf("unexpected page: %+v", page)
+	}
+
+	sum, err := st.SummarizeDeliveries(ctx, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Total != 3 || sum.ByStatus[core.StatusFailed] != 1 || sum.ByStatus[core.StatusReported] != 1 || len(sum.RecentFails) != 2 {
+		t.Fatalf("unexpected summary: %+v", sum)
+	}
+}

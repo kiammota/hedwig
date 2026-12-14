@@ -119,6 +119,12 @@ func RouteLabel(r *http.Request) string {
 		return "DELETE /admin/services/{service}"
 	case path == "/metrics":
 		return "GET /metrics"
+	case path == "/" || strings.HasPrefix(path, "/assets/"):
+		return "GET /console-assets"
+	case strings.HasPrefix(path, "/console/api/deliveries/"):
+		return "GET /console/api/deliveries/{delivery_id}"
+	case strings.HasPrefix(path, "/console/api/"):
+		return r.Method + " " + path
 	default:
 		return "unmatched"
 	}

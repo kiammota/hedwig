@@ -189,6 +189,37 @@ func run() error {
 		return errors.New("HEDWIG_ADMIN_TOKEN must be set to at least 32 characters")
 	}
 
+	consoleCfg, err := config.LoadConsoleFromEnv()
+	if err != nil {
+		return fmt.Errorf("configure console: %w", err)
+	}
+	if consoleCfg.Enabled() {
+		opts = append(opts, gateway.WithConsoleAuth(consoleCfg.Username, consoleCfg.Password))
+		slog.Info("web console authentication enabled")
+	} else {
+		slog.Info("web console login disabled (HEDWIG_CONSOLE_USERNAME/HEDWIG_CONSOLE_PASSWORD unset)")
+	}
+
+	diag := gateway.ConsoleDiagnostics{
+		AppVersion:             "2.1.0",
+		ConfigPath:             cfgPathRes.Path,
+		ConfigSource:           cfgPathRes.Source,
+		TemplatesDir:           tmplRes.Path,
+		TemplatesDirExists:     tmplExists,
+		WhatsAppSendingEnabled: waCfg.SendingEnabled(),
+		WhatsAppWebhooks:       waCfg.WebhooksEnabled(),
+		WhatsAppPhoneNumberID:  waCfg.PhoneNumberID,
+		WhatsAppWABAID:         waCfg.WABAID,
+		WhatsAppAPIVersion:     waCfg.APIVersion,
+		EmailEnabled:           smtpCfg != nil,
+	}
+	if smtpCfg != nil {
+		diag.SMTPHost = smtpCfg.Host
+		diag.SMTPPort = smtpCfg.Port
+		diag.SMTPSecurity = smtpCfg.Security
+	}
+	opts = append(opts, gateway.WithConsoleDiagnostics(diag))
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	client, err := mongo.Connect(options.Client().ApplyURI(uri).SetServerSelectionTimeout(8 * time.Second))

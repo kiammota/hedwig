@@ -249,3 +249,37 @@ func TestLoadWhatsAppFromEnvValidation(t *testing.T) {
 		t.Fatal("expected error for timeout > 8")
 	}
 }
+
+func TestLoadConsoleFromEnv(t *testing.T) {
+	t.Setenv("HEDWIG_CONSOLE_USERNAME", "")
+	t.Setenv("HEDWIG_CONSOLE_PASSWORD", "")
+
+	cfg, err := LoadConsoleFromEnv()
+	if err != nil {
+		t.Fatalf("unset console env should not error: %v", err)
+	}
+	if cfg != nil {
+		t.Fatalf("expected nil ConsoleSettings when unset, got %+v", cfg)
+	}
+
+	t.Setenv("HEDWIG_CONSOLE_USERNAME", "admin")
+	if _, err := LoadConsoleFromEnv(); err == nil {
+		t.Fatal("expected error when only HEDWIG_CONSOLE_USERNAME is set")
+	}
+
+	t.Setenv("HEDWIG_CONSOLE_USERNAME", "")
+	t.Setenv("HEDWIG_CONSOLE_PASSWORD", "secret")
+	if _, err := LoadConsoleFromEnv(); err == nil {
+		t.Fatal("expected error when only HEDWIG_CONSOLE_PASSWORD is set")
+	}
+
+	t.Setenv("HEDWIG_CONSOLE_USERNAME", "admin")
+	t.Setenv("HEDWIG_CONSOLE_PASSWORD", "secret")
+	cfg, err = LoadConsoleFromEnv()
+	if err != nil {
+		t.Fatalf("valid console env failed: %v", err)
+	}
+	if cfg == nil || cfg.Username != "admin" || cfg.Password != "secret" {
+		t.Fatalf("unexpected ConsoleSettings: %+v", cfg)
+	}
+}

@@ -482,3 +482,51 @@ func (d *Deliveries) ReportButton(ctx context.Context, contextMsgID string) (Del
 	}
 	return deliv, updated, nil
 }
+
+// GetDeliveryAdmin fetches a delivery record across all services for the admin console.
+func (d *Deliveries) GetDeliveryAdmin(ctx context.Context, id string) (Delivery, error) {
+	if !DeliveryIDPattern.MatchString(id) {
+		return Delivery{}, &ValidationError{Message: "invalid delivery_id"}
+	}
+	item, found, err := d.deliveries.GetDeliveryByID(ctx, id)
+	if err != nil {
+		return Delivery{}, fmt.Errorf("%w: %v", ErrStorageUnavailable, err)
+	}
+	if !found {
+		return Delivery{}, ErrDeliveryNotFound
+	}
+	return item, nil
+}
+
+// ListDeliveries returns a paginated, filtered list of deliveries for the admin console.
+func (d *Deliveries) ListDeliveries(ctx context.Context, filter DeliveryFilter) (DeliveryPage, error) {
+	if filter.Page < 1 {
+		filter.Page = 1
+	}
+	if filter.PageSize < 1 {
+		filter.PageSize = 20
+	}
+	if filter.PageSize > 100 {
+		filter.PageSize = 100
+	}
+	page, err := d.deliveries.ListDeliveries(ctx, filter)
+	if err != nil {
+		return DeliveryPage{}, fmt.Errorf("%w: %v", ErrStorageUnavailable, err)
+	}
+	return page, nil
+}
+
+// SummarizeDeliveries returns aggregate delivery counts and recent failures.
+func (d *Deliveries) SummarizeDeliveries(ctx context.Context, recentFailLimit int) (DeliverySummary, error) {
+	if recentFailLimit < 1 {
+		recentFailLimit = 10
+	}
+	if recentFailLimit > 50 {
+		recentFailLimit = 50
+	}
+	sum, err := d.deliveries.SummarizeDeliveries(ctx, recentFailLimit)
+	if err != nil {
+		return DeliverySummary{}, fmt.Errorf("%w: %v", ErrStorageUnavailable, err)
+	}
+	return sum, nil
+}

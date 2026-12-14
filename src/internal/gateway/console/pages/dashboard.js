@@ -1,0 +1,125 @@
+import { api } from "../api.js";
+import { escapeHTML, formatDate, renderEmpty, renderError, renderLoading, statusBadge } from "../components.js";
+
+const STATUS_ORDER = ["pending", "accepted", "sent", "delivered", "read", "failed", "reported"];
+
+export async function renderDashboardPage(container) {
+  container.innerHTML = renderLoading("Loading installation overview...");
+
+  let data;
+  try {
+    data = await api.overview();
+  } catch (err) {
+    container.innerHTML = renderError(err.message || "Failed to load overview");
+    return;
+  }
+
+  const st = data.status || {};
+  const svcs = data.services || {};
+  const tmpl = data.templates || {};
+  const wa = data.whatsapp || {};
+  const email = data.email || {};
+  const deliv = data.deliveries || {};
+  const byStatus = deliv.by_status || {};
+  const recentFails = Array.isArray(deliv.recent_failures) ? deliv.recent_failures : [];
+
+  container.innerHTML = `
+    <div class="grid grid-4" style="margin-bottom:16px;">
+      <div class="card stat-card">
+        <span class="stat-label">API & Storage</span>
+        <div class="stat-value" style="display:flex;align-items:center;gap:8px;font-size:18px;">
+          ${statusBadge(st.storage_ok ? "active" : "failed")}
+          <span>${st.storage_ok ? "Healthy" : "Degraded"}</span>
+        </div>
+        <span class="stat-sub">Version ${escapeHTML(st.app_version || "dev")}</span>
+      </div>
+      <div class="card stat-card">
+        <span class="stat-label">Services</span>
+        <div class="stat-value">${escapeHTML(svcs.active ?? 0)} / ${escapeHTML(svcs.total ?? 0)}</div>
+        <span class="stat-sub">Active / Total registered</span>
+      </div>
+      <div class="card stat-card">
+        <span class="stat-label">Templates</span>
+        <div class="stat-value">${escapeHTML(tmpl.templates ?? 0)}</div>
+        <span class="stat-sub">${escapeHTML(tmpl.locales ?? 0)} locales across ${escapeHTML(tmpl.services ?? 0)} services</span>
+      </div>
+      <div class="card stat-card">
+        <span class="stat-label">Total Deliveries</span>
+        <div class="stat-value">${escapeHTML(deliv.total ?? 0)}</div>
+        <span class="stat-sub">${escapeHTML((byStatus.failed || 0) + (byStatus.reported || 0))} failed or reported</span>
+      </div>
+    </div>
+
+    <div class="grid grid-2" style="margin-bottom:16px;">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Channel Integrations</h2>
+        </div>
+        <div class="kv-list">
+          <div class="kv-key">WhatsApp Sending</div>
+          <div class="kv-val">${statusBadge(wa.sending_enabled ? "enabled" : "disabled")} ${wa.phone_number_id ? `<span class="mono" style="margin-left:6px;">${escapeHTML(wa.phone_number_id)}</span>` : ""}</div>
+          <div class="kv-key">WhatsApp Webhooks</div>
+          <div class="kv-val">${statusBadge(wa.webhooks_enabled ? "enabled" : "disabled")} ${wa.api_version ? `<span class="mono" style="margin-left:6px;">${escapeHTML(wa.api_version)}</span>` : ""}</div>
+          <div class="kv-key">Email (SMTP)</div>
+          <div class="kv-val">${statusBadge(email.enabled ? "enabled" : "disabled")} ${email.host ? `<span class="mono" style="margin-left:6px;">${escapeHTML(email.host)}:${escapeHTML(email.port)}</span>` : ""}</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">Delivery Status Breakdown</h2>
+          <a class="btn btn-sm" href="#/deliveries">View all</a>
+        </div>
+        <div class="grid grid-4" style="gap:8px;">
+          ${STATUS_ORDER.map((s) => `
+            <div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:8px 10px;">
+              <div style="margin-bottom:4px;">${statusBadge(s)}</div>
+              <div style="font-size:16px;font-weight:600;">${escapeHTML(byStatus[s] ?? 0)}</div>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h2 class="card-title">Recent Failures &amp; Reported Deliveries</h2>
+        <a class="btn btn-sm" href="#/deliveries?status=failed">Filter failed</a>
+      </div>
+      ${
+        recentFails.length === 0
+          ? renderEmpty("No recent delivery failures", "Failed or reported deliveries will appear here.")
+          : `
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th>Delivery ID</th>
+                    <th>Service</th>
+                    <th>Channel</th>
+                    <th>Recipient</th>
+                    <th>Status</th>
+                    <th>Error Code</th>
+                    <th>Updated</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${recentFails.map((d) => `
+                    <tr>
+                      <td class="mono"><a href="#/deliveries?q=${encodeURIComponent(d.delivery_id)}">${escapeHTML(d.delivery_id)}</a></td>
+                      <td>${escapeHTML(d.service)}</td>
+                      <td>${escapeHTML(d.channel)}</td>
+                      <td class="mono">${escapeHTML(d.recipient_masked || "—")}</td>
+                      <td>${statusBadge(d.status)}</td>
+                      <td class="mono">${d.error_code != null ? escapeHTML(d.error_code) : "—"}</td>
+                      <td>${formatDate(d.updated_at)}</td>
+                    </tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+          `
+      }
+    </div>
+  `;
+}

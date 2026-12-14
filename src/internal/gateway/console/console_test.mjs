@@ -1,0 +1,113 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { ApiError, apiRequest, setUnauthorizedHandler } from "./api.js";
+import { clearSessionState, getAuthState, login, logout, refreshSession } from "./auth.js";
+import { escapeHTML, statusBadge } from "./components.js";
+import { parseHashRoute } from "./app.js";
+
+test("escapeHTML escapes all HTML metacharacters", () => {
+  assert.equal(
+    escapeHTML(`<script>alert("x" & 'y')</script>`),
+    "&lt;script&gt;alert(&quot;x&quot; &amp; &#39;y&#39;)&lt;/script&gt;"
+  );
+  assert.equal(escapeHTML(null), "");
+  assert.equal(escapeHTML(42), "42");
+});
+
+test("statusBadge maps known statuses and escapes unknown values", () => {
+  assert.match(statusBadge("delivered"), /badge-success/);
+  assert.match(statusBadge("failed"), /badge-danger/);
+  assert.match(statusBadge("reported"), /badge-warning/);
+  assert.match(statusBadge("<xss>"), /&lt;xss&gt;/);
+});
+
+test("parseHashRoute parses route and query params safely", () => {
+  assert.deepEqual(parseHashRoute("#/deliveries?status=failed&q=del_1"), {
+    route: "deliveries",
+    query: { status: "failed", q: "del_1" },
+  });
+  assert.deepEqual(parseHashRoute("#/unknown-route"), {
+    route: "dashboard",
+    query: {},
+  });
+  assert.deepEqual(parseHashRoute(""), {
+    route: "dashboard",
+    query: {},
+  });
+});
+
+test("apiRequest sets CSRF header on mutations and handles 401/errors", async () => {
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  let unauthorizedCount = 0;
+  setUnauthorizedHandler(() => {
+    unauthorizedCount += 1;
+  });
+
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init });
+    if (url === "/console/api/overview") {
+      return new Response(JSON.stringify({ status: { api: "ok" } }), { status: 200 });
+    }
+    if (url === "/admin/services") {
+      return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
+    }
+    return new Response(JSON.stringify({ valid: true }), { status: 200 });
+  };
+
+  try {
+    const okRes = await apiRequest("GET", "/console/api/overview");
+    assert.deepEqual(okRes, { status: { api: "ok" } });
+    assert.equal(calls[0].init.credentials, "same-origin");
+    assert.equal(calls[0].init.headers["X-Requested-With"], undefined);
+
+    const postRes = await apiRequest("POST", "/console/api/templates/validate", { service: "alpha", yaml: "x" });
+    assert.deepEqual(postRes, { valid: true });
+    assert.equal(calls[1].init.headers["X-Requested-With"], "HedwigConsole");
+    assert.equal(calls[1].init.headers["Content-Type"], "application/json");
+
+    await assert.rejects(
+      () => apiRequest("GET", "/admin/services"),
+      (err) => err instanceof ApiError && err.status === 401 && err.message === "unauthorized"
+    );
+    assert.equal(unauthorizedCount, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    setUnauthorizedHandler(null);
+  }
+});
+
+test("auth state updates in-memory without localStorage/sessionStorage", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (url === "/console/api/login") {
+      return new Response(JSON.stringify({ authenticated: true, username: "admin" }), { status: 200 });
+    }
+    if (url === "/console/api/session") {
+      return new Response(JSON.stringify({ authenticated: true, username: "admin" }), { status: 200 });
+    }
+    if (url === "/console/api/logout") {
+      return new Response(JSON.stringify({ authenticated: false }), { status: 200 });
+    }
+    return new Response("{}", { status: 404 });
+  };
+
+  try {
+    clearSessionState();
+    assert.equal(getAuthState().authenticated, false);
+
+    await login("admin", "secret");
+    assert.equal(getAuthState().authenticated, true);
+    assert.equal(getAuthState().username, "admin");
+
+    await refreshSession();
+    assert.equal(getAuthState().authenticated, true);
+
+    await logout();
+    assert.equal(getAuthState().authenticated, false);
+    assert.equal(getAuthState().username, "");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

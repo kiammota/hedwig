@@ -129,6 +129,33 @@ For local end-to-end WhatsApp testing without Meta credentials, use the `fakegra
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 ```
 
+## Web Console
+
+Hedwig includes an embedded administrative Web Console served directly from the `hedwig-api` binary at `/` (for example `http://127.0.0.1:3060/`).
+
+### Configuration
+
+Console authentication is **disabled by default** until both environment variables are set:
+
+- `HEDWIG_CONSOLE_USERNAME`: Operator username
+- `HEDWIG_CONSOLE_PASSWORD`: Operator password (must be non-empty; setting only one of the two variables causes startup to fail fast)
+
+### Features
+
+- **Dashboard**: API/MongoDB health, active services, template counts, delivery status breakdown, and recent failures/reports.
+- **Services**: List registered services, create new services (one-time `cg_live_...` key reveal), rotate keys, revoke services, and inspect configured channels.
+- **WhatsApp**: Cloud API configuration status (`phone_number_id`, `waba_id`, webhook status, Graph API version) and recent WhatsApp deliveries.
+- **Templates**: Read-only catalog inspection across services/locales and a dry-run YAML validator (`POST /console/api/templates/validate`).
+- **Deliveries**: Paginated, filterable delivery history (`service`, `channel`, `status`, `delivery_id`) with sanitized detail inspection.
+- **Settings**: Non-secret installation diagnostics, resolved paths, operational limits, and console-mutable vs. environment-managed configuration scope.
+
+### Security Notes
+
+- Operator sessions use server-side random tokens stored in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` when served over HTTPS or `X-Forwarded-Proto: https`).
+- Login attempts are rate-limited per client IP (`429 Too Many Requests` after repeated failures).
+- Cookie-authenticated mutations require `X-Requested-With: HedwigConsole` to protect against CSRF.
+- Secrets (`HEDWIG_ADMIN_TOKEN`, `HEDWIG_CONSOLE_PASSWORD`, WhatsApp tokens/secrets, SMTP passwords, provider message IDs, and verification codes) are never exposed to the browser.
+
 ## Project layout
 
 ```text

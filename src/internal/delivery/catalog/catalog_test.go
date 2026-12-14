@@ -307,3 +307,45 @@ func TestExampleDistIgnoredAndLoadsWhenRenamed(t *testing.T) {
 		t.Fatalf("ResolveWhatsApp unexpected err: %v", err)
 	}
 }
+
+func TestCatalogSummaryAndValidateYAML(t *testing.T) {
+	cat, err := LoadDir(filepath.Join("testdata", "templates", "valid"))
+	if err != nil {
+		t.Fatalf("LoadDir failed: %v", err)
+	}
+	summary := cat.CatalogSummary()
+	if len(summary) != 1 || summary[0].Service != "alpha" {
+		t.Fatalf("unexpected CatalogSummary: %+v", summary)
+	}
+	if len(summary[0].Templates) != 1 || summary[0].Templates[0].Name != "login" {
+		t.Fatalf("unexpected template summary: %+v", summary[0].Templates)
+	}
+
+	validYAML := []byte(`service: alpha
+default_locale: en
+templates:
+  login:
+    email:
+      en:
+        from_name: Alpha
+        subject: "Your code"
+        text: "Code: {{.code}}"
+`)
+	if err := cat.ValidateYAML("alpha", validYAML); err != nil {
+		t.Fatalf("ValidateYAML valid failed: %v", err)
+	}
+
+	invalidYAML := []byte(`service: alpha
+default_locale: en
+templates:
+  login:
+    email:
+      en:
+        from_name: Alpha
+        subject: "Your code"
+        text: "Missing code"
+`)
+	if err := cat.ValidateYAML("alpha", invalidYAML); err == nil {
+		t.Fatal("expected ValidateYAML to reject missing {{.code}}")
+	}
+}

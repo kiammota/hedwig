@@ -31,12 +31,41 @@ type RateLimiter interface {
 	AllowRecipient(ctx context.Context, key string, now time.Time, window time.Duration, max int) (bool, error)
 }
 
+// DeliveryFilter filters and paginates deliveries for administrative inspection.
+type DeliveryFilter struct {
+	Service  string
+	Channel  string
+	Status   string
+	Query    string
+	Page     int
+	PageSize int
+}
+
+// DeliveryPage holds a paginated slice of delivery records.
+type DeliveryPage struct {
+	Items      []Delivery
+	Total      int64
+	Page       int
+	PageSize   int
+	TotalPages int
+}
+
+// DeliverySummary holds aggregate delivery counts and recent failures.
+type DeliverySummary struct {
+	Total       int64
+	ByStatus    map[DeliveryStatus]int64
+	RecentFails []Delivery
+}
+
 // DeliveryStore persists code delivery records and status updates.
 type DeliveryStore interface {
 	CreateDelivery(context.Context, Delivery) error
 	MarkDeliveryAccepted(ctx context.Context, id, providerMsgID string, now time.Time) error
 	MarkDeliveryFailed(ctx context.Context, id string, errorCode *int, now time.Time) error
 	GetDelivery(ctx context.Context, service, id string) (Delivery, bool, error)
+	GetDeliveryByID(ctx context.Context, id string) (Delivery, bool, error)
+	ListDeliveries(ctx context.Context, filter DeliveryFilter) (DeliveryPage, error)
+	SummarizeDeliveries(ctx context.Context, recentFailLimit int) (DeliverySummary, error)
 	UpdateDeliveryStatusByProviderID(ctx context.Context, providerMsgID string, status DeliveryStatus, errorCode *int, now time.Time) (Delivery, bool, error)
 	MarkDeliveryReportedByProviderID(ctx context.Context, providerMsgID string, now time.Time) (Delivery, bool, error)
 }
@@ -89,4 +118,38 @@ type WhatsAppTemplate struct {
 type TemplateResolver interface {
 	ResolveEmail(service, tmplName, locale string) (EmailTemplate, string, error)
 	ResolveWhatsApp(service, tmplName, locale string) (WhatsAppTemplate, string, error)
+}
+
+// ServiceTemplateSummary describes a service's loaded templates without exposing secrets.
+type ServiceTemplateSummary struct {
+	Service       string            `json:"service"`
+	DefaultLocale string            `json:"default_locale"`
+	Templates     []TemplateSummary `json:"templates"`
+}
+
+// TemplateSummary describes a single template purpose and its configured locales.
+type TemplateSummary struct {
+	Name      string                  `json:"name"`
+	Variables []string                `json:"variables,omitempty"`
+	Email     []EmailLocaleSummary    `json:"email,omitempty"`
+	WhatsApp  []WhatsAppLocaleSummary `json:"whatsapp,omitempty"`
+}
+
+// EmailLocaleSummary describes an email locale entry.
+type EmailLocaleSummary struct {
+	Locale string `json:"locale"`
+}
+
+// WhatsAppLocaleSummary describes a WhatsApp authentication template locale entry.
+type WhatsAppLocaleSummary struct {
+	Locale                string `json:"locale"`
+	TemplateName          string `json:"template_name"`
+	Language              string `json:"language"`
+	CodeExpirationMinutes int    `json:"code_expiration_minutes,omitempty"`
+}
+
+// CatalogInspector provides read-only template inspection and dry-run YAML validation.
+type CatalogInspector interface {
+	CatalogSummary() []ServiceTemplateSummary
+	ValidateYAML(service string, raw []byte) error
 }

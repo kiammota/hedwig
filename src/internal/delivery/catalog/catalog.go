@@ -292,7 +292,13 @@ func loadTemplateFile(path, expectedService string) (serviceTemplates, error) {
 	if err != nil {
 		return serviceTemplates{}, fmt.Errorf("%s: read failed: %w", path, err)
 	}
+	return parseTemplateYAML(path, expectedService, data)
+}
 
+func parseTemplateYAML(path, expectedService string, data []byte) (serviceTemplates, error) {
+	if len(data) > MaxTemplateFileBytes {
+		return serviceTemplates{}, fmt.Errorf("%s: exceeds maximum size of %d bytes", path, MaxTemplateFileBytes)
+	}
 	var raw rawTemplateFile
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -614,4 +620,76 @@ func treeReferencesField(node parse.Node, field string) bool {
 		return len(n.Ident) == 1 && n.Ident[0] == field
 	}
 	return false
+}
+
+// CatalogSummary returns a deterministic summary of all loaded services and templates.
+func (c *Catalog) CatalogSummary() []core.ServiceTemplateSummary {
+	if c == nil {
+		return nil
+	}
+	svcNames := make([]string, 0, len(c.services))
+	for name := range c.services {
+		svcNames = append(svcNames, name)
+	}
+	sort.Strings(svcNames)
+
+	out := make([]core.ServiceTemplateSummary, 0, len(svcNames))
+	for _, svcName := range svcNames {
+		svc := c.services[svcName]
+		tmplNames := make([]string, 0, len(svc.templates))
+		for tName := range svc.templates {
+			tmplNames = append(tmplNames, tName)
+		}
+		sort.Strings(tmplNames)
+
+		tmpls := make([]core.TemplateSummary, 0, len(tmplNames))
+		for _, tName := range tmplNames {
+			tmpl := svc.templates[tName]
+			emailLocs := make([]core.EmailLocaleSummary, 0, len(tmpl.emailLocales))
+			for loc := range tmpl.emailLocales {
+				emailLocs = append(emailLocs, core.EmailLocaleSummary{Locale: loc})
+			}
+			sort.Slice(emailLocs, func(i, j int) bool { return emailLocs[i].Locale < emailLocs[j].Locale })
+
+			waLocs := make([]core.WhatsAppLocaleSummary, 0, len(tmpl.whatsappLocales))
+			for loc, wa := range tmpl.whatsappLocales {
+				waLocs = append(waLocs, core.WhatsAppLocaleSummary{
+					Locale:                loc,
+					TemplateName:          wa.TemplateName,
+					Language:              wa.Language,
+					CodeExpirationMinutes: wa.CodeExpirationMinutes,
+				})
+			}
+			sort.Slice(waLocs, func(i, j int) bool { return waLocs[i].Locale < waLocs[j].Locale })
+
+			var vars []string
+			for v := range tmpl.variables {
+				vars = append(vars, v)
+			}
+			sort.Strings(vars)
+
+			tmpls = append(tmpls, core.TemplateSummary{
+				Name:      tName,
+				Variables: vars,
+				Email:     emailLocs,
+				WhatsApp:  waLocs,
+			})
+		}
+
+		out = append(out, core.ServiceTemplateSummary{
+			Service:       svc.service,
+			DefaultLocale: svc.defaultLocale,
+			Templates:     tmpls,
+		})
+	}
+	return out
+}
+
+// ValidateYAML validates a service template YAML document in memory without touching disk.
+func (c *Catalog) ValidateYAML(service string, raw []byte) error {
+	if !core.ServiceNamePattern.MatchString(service) {
+		return fmt.Errorf("invalid service slug %q", service)
+	}
+	_, err := parseTemplateYAML(service+".yaml", service, raw)
+	return err
 }

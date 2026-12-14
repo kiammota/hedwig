@@ -7,11 +7,7 @@ services:
     entrypoint:
       - /bin/sh
       - -c
-      - >-
-        if [ "${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then
-          exit 0;
-        fi;
-        tr -d '\r' < /scripts/generate-dev-mongo-tls.sh | /bin/sh
+      - 'if [ "${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then exit 0; fi; tr -d ''\r'' < /scripts/generate-dev-mongo-tls.sh | /bin/sh'
     volumes:
       - ./scripts/generate-dev-mongo-tls.sh:/scripts/generate-dev-mongo-tls.sh:ro
       - mongo_tls_ca:/ca
@@ -24,16 +20,7 @@ services:
     entrypoint:
       - /bin/sh
       - -c
-      - >-
-        if [ "${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then
-          exec docker-entrypoint.sh mongod --auth --bind_ip_all;
-        else
-          exec docker-entrypoint.sh mongod --auth --bind_ip_all
-            --tlsMode requireTLS
-            --tlsCertificateKeyFile /run/mongodb-tls/server.pem
-            --tlsCAFile /run/mongodb-ca/ca.pem
-            --tlsAllowConnectionsWithoutCertificates;
-        fi
+      - 'if [ "${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then exec docker-entrypoint.sh mongod --auth --bind_ip_all; else exec docker-entrypoint.sh mongod --auth --bind_ip_all --tlsMode requireTLS --tlsCertificateKeyFile /run/mongodb-tls/server.pem --tlsCAFile /run/mongodb-ca/ca.pem --tlsAllowConnectionsWithoutCertificates; fi'
     environment:
       MONGO_INITDB_ROOT_USERNAME: ${HEDWIG_MONGO_USER:-hedwig}
       MONGO_INITDB_ROOT_PASSWORD: ${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}
@@ -48,19 +35,7 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - >-
-          if [ "${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then
-            mongosh --quiet --host 127.0.0.1:27017
-              --username "${HEDWIG_MONGO_USER:-hedwig}"
-              --password "${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}"
-              --authenticationDatabase admin --eval "db.adminCommand('ping').ok";
-          else
-            mongosh --quiet --tls --tlsCAFile /run/mongodb-ca/ca.pem
-              --host 127.0.0.1:27017
-              --username "${HEDWIG_MONGO_USER:-hedwig}"
-              --password "${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}"
-              --authenticationDatabase admin --eval "db.adminCommand('ping').ok";
-          fi
+        - 'if [ "${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then mongosh --quiet --host 127.0.0.1:27017 --username "${HEDWIG_MONGO_USER:-hedwig}" --password "${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}" --authenticationDatabase admin --eval "db.adminCommand(''ping'').ok"; else mongosh --quiet --tls --tlsCAFile /run/mongodb-ca/ca.pem --host 127.0.0.1:27017 --username "${HEDWIG_MONGO_USER:-hedwig}" --password "${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}" --authenticationDatabase admin --eval "db.adminCommand(''ping'').ok"; fi'
       interval: 5s
       timeout: 5s
       retries: 30
@@ -75,15 +50,7 @@ services:
     entrypoint:
       - /bin/sh
       - -c
-      - >-
-        if [ -z "$${MONGODB_URI:-}" ]; then
-          if [ "${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then
-            export MONGODB_URI="mongodb://${HEDWIG_MONGO_USER:-hedwig}:${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}@mongodb:27017/hedwig?authSource=admin&serverSelectionTimeoutMS=5000";
-          else
-            export MONGODB_URI="mongodb://${HEDWIG_MONGO_USER:-hedwig}:${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}@mongodb:27017/hedwig?authSource=admin&tls=true&tlsCAFile=/run/mongodb-ca/ca.pem&serverSelectionTimeoutMS=5000";
-          fi;
-        fi;
-        exec ./hedwig serve
+      - 'if [ -z "$${MONGODB_URI:-}" ]; then if [ "${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then export MONGODB_URI="mongodb://${HEDWIG_MONGO_USER:-hedwig}:${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}@mongodb:27017/hedwig?authSource=admin&serverSelectionTimeoutMS=5000"; else export MONGODB_URI="mongodb://${HEDWIG_MONGO_USER:-hedwig}:${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}@mongodb:27017/hedwig?authSource=admin&tls=true&tlsCAFile=/run/mongodb-ca/ca.pem&serverSelectionTimeoutMS=5000"; fi; fi; exec ./hedwig serve'
     environment:
       HEDWIG_ADDR: "${HEDWIG_ADDR:-:3060}"
       HEDWIG_ADMIN_TOKEN: ${HEDWIG_ADMIN_TOKEN:?Set HEDWIG_ADMIN_TOKEN in .env}

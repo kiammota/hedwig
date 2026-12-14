@@ -1,0 +1,17 @@
+meta {
+  name: Rotate alpha key
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/admin/services/alpha/rotate-key
+  body: none
+  auth: inherit
+}
+
+assert {
+  res.status: eq 200
+  res.body.service: eq "alpha"
+  res.body.api_key: isString
+}

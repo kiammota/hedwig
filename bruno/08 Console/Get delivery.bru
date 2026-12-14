@@ -1,0 +1,16 @@
+meta {
+  name: Get delivery
+  type: http
+  seq: 7
+}
+
+get {
+  url: {{baseUrl}}/console/api/deliveries/{{lastDeliveryId}}
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body.delivery_id: eq {{lastDeliveryId}}
+}

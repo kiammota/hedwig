@@ -1,0 +1,20 @@
+meta {
+  name: Logout
+  type: http
+  seq: 9
+}
+
+post {
+  url: {{baseUrl}}/console/api/logout
+  body: none
+  auth: none
+}
+
+headers {
+  X-Requested-With: HedwigConsole
+}
+
+assert {
+  res.status: eq 200
+  res.body.authenticated: eq false
+}

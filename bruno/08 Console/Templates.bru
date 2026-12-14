@@ -1,0 +1,16 @@
+meta {
+  name: Templates
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/console/api/templates
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body.services: isArray
+}

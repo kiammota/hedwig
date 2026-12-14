@@ -1,0 +1,27 @@
+meta {
+  name: Login
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/console/api/login
+  body: json
+  auth: none
+}
+
+headers {
+  X-Requested-With: HedwigConsole
+}
+
+body:json {
+  {
+    "username": "{{consoleUsername}}",
+    "password": "{{consolePassword}}"
+  }
+}
+
+assert {
+  res.status: eq 200
+  res.body.authenticated: eq true
+}

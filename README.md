@@ -18,7 +18,7 @@ Many applications need a short code to confirm an email address, a phone number,
 - API keys (`cg_live_...`) are stored only as SHA-256 hashes.
 - MongoDB runs with authentication and mandatory TLS in the bundled stack.
 - Prometheus metrics and structured JSON logs (with automatic redaction of codes, keys, and masked recipients).
-- [OpenAPI specification](docs/openapi.yaml), [Bruno collection](bruno/), [Email delivery guide](docs/email-delivery.md), and [WhatsApp delivery guide](docs/whatsapp-delivery.md).
+- [Kickstart guide](docs/kickstart.md), [Web Console guide](docs/console.md), [OpenAPI specification](docs/openapi.yaml), [Bruno collection](bruno/), [Email delivery guide](docs/email-delivery.md), and [WhatsApp delivery guide](docs/whatsapp-delivery.md).
 
 ## Quick start
 
@@ -65,6 +65,11 @@ All responses are JSON (except `GET /webhooks/whatsapp` challenge and `GET /metr
 | `POST` | `/admin/services/{service}/rotate-key` | Admin | Issue a new API key |
 | `DELETE` | `/admin/services/{service}` | Admin | Revoke a service |
 | `GET` | `/metrics` | Admin | Prometheus metrics |
+| `GET` | `/` | None | Embedded Web Console SPA |
+| `POST` | `/console/api/login`, `/console/api/logout` | Console | Operator session login & logout |
+| `GET` | `/console/api/overview`, `/console/api/settings` | Console | Installation overview & diagnostics |
+| `GET`, `POST` | `/console/api/templates`, `/console/api/templates/validate` | Console | Template catalog & YAML dry-run validator |
+| `GET` | `/console/api/deliveries`, `/console/api/deliveries/{delivery_id}` | Console | Paginated delivery inspection |
 
 ## Configuration
 
@@ -79,6 +84,8 @@ All `CODEGEN_*` variables remain supported as deprecated aliases (logging a star
 | `HEDWIG_ADDR` | No | HTTP listen address (default `:3060`) |
 | `HEDWIG_CONFIG` | No | Alternate path to `hedwig.toml` |
 | `HEDWIG_TEMPLATES_DIR` | No | Directory of `<service>.yaml` template files |
+| `HEDWIG_CONSOLE_USERNAME` | No | Web Console operator username (must be set with password) |
+| `HEDWIG_CONSOLE_PASSWORD` | No | Web Console operator password (must be set with username) |
 
 See [Email delivery](docs/email-delivery.md) and [WhatsApp delivery](docs/whatsapp-delivery.md) for `HEDWIG_SMTP_*` and `HEDWIG_WHATSAPP_*` variables.
 
@@ -172,11 +179,13 @@ Console authentication is **disabled by default** until both environment variabl
 │   │   │   ├── catalog/                 YAML template loader & validator
 │   │   │   ├── email/                   SMTP sender
 │   │   │   └── whatsapp/                Meta Graph API client, error classifier, webhooks
-│   │   ├── gateway/                     HTTP router, auth, handlers, metrics, webhooks
+│   │   ├── gateway/                     HTTP router, auth, handlers, console API & embedded SPA
 │   │   ├── config/                      TOML limits, env aliases, OS config paths
 │   │   └── architecture_test.go         Import-layering enforcement test
 │   └── tools/fakegraph/                 Stdlib-only local Meta Graph API simulator
 ├── docs/
+│   ├── kickstart.md                     Step-by-step local quickstart
+│   ├── console.md                       Web Console guide & security model
 │   ├── openapi.yaml                     OpenAPI 3.1 specification
 │   ├── email-delivery.md                SMTP & template guide
 │   └── whatsapp-delivery.md             WhatsApp Cloud API & webhook guide

@@ -1,0 +1,16 @@
+meta {
+  name: Overview
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/console/api/overview
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body.status.api: eq "ok"
+}

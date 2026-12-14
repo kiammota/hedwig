@@ -1,0 +1,16 @@
+meta {
+  name: Settings
+  type: http
+  seq: 8
+}
+
+get {
+  url: {{baseUrl}}/console/api/settings
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body.limits: isDefined
+}

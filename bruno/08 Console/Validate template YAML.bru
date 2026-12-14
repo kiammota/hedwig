@@ -1,0 +1,27 @@
+meta {
+  name: Validate template YAML
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/console/api/templates/validate
+  body: json
+  auth: none
+}
+
+headers {
+  X-Requested-With: HedwigConsole
+}
+
+body:json {
+  {
+    "service": "alpha",
+    "yaml": "service: alpha\ndefault_locale: en\ntemplates:\n  login:\n    email:\n      en:\n        from_name: \"Alpha\"\n        subject: \"Your verification code\"\n        text: \"Use code {{.code}} within {{.expires_in_minutes}} minutes.\"\n"
+  }
+}
+
+assert {
+  res.status: eq 200
+  res.body.valid: eq true
+}

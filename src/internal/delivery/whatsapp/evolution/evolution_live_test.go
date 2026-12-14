@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"codegen/internal/delivery/whatsapp/evolution"
+	"hedwig/internal/delivery/whatsapp/evolution"
 )
 
 // Run with: go test -tags=live ./internal/delivery/whatsapp/evolution -run TestEvolutionLiveConnectionState

@@ -11,28 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"codegen/internal/core"
+	"hedwig/internal/core"
 )
-
-// EnvWarning records a deprecated CODEGEN_* environment variable usage.
-type EnvWarning struct {
-	OldName string
-	NewName string
-}
-
-// EnvWithAlias reads newKey first, falling back to oldKey if newKey is unset/empty.
-// Never includes variable values in the returned warning.
-func EnvWithAlias(newKey, oldKey string) (string, []EnvWarning) {
-	if v := os.Getenv(newKey); v != "" {
-		return v, nil
-	}
-	if oldKey != "" {
-		if v := os.Getenv(oldKey); v != "" {
-			return v, []EnvWarning{{OldName: oldKey, NewName: newKey}}
-		}
-	}
-	return "", nil
-}
 
 // SMTPSettings holds parsed SMTP environment variables.
 type SMTPSettings struct {
@@ -45,62 +25,55 @@ type SMTPSettings struct {
 	Timeout     time.Duration
 }
 
-// LoadSMTPFromEnv reads HEDWIG_SMTP_* (with CODEGEN_SMTP_* aliases).
-func LoadSMTPFromEnv() (*SMTPSettings, []EnvWarning, error) {
-	var warnings []EnvWarning
-	get := func(newKey, oldKey string) string {
-		v, w := EnvWithAlias(newKey, oldKey)
-		warnings = append(warnings, w...)
-		return v
-	}
-
-	host := strings.TrimSpace(get("HEDWIG_SMTP_HOST", "CODEGEN_SMTP_HOST"))
+// LoadSMTPFromEnv reads HEDWIG_SMTP_* environment variables.
+func LoadSMTPFromEnv() (*SMTPSettings, error) {
+	host := strings.TrimSpace(os.Getenv("HEDWIG_SMTP_HOST"))
 	if host == "" {
-		return nil, warnings, nil
+		return nil, nil
 	}
 
 	port := 587
-	if rawPort := strings.TrimSpace(get("HEDWIG_SMTP_PORT", "CODEGEN_SMTP_PORT")); rawPort != "" {
+	if rawPort := strings.TrimSpace(os.Getenv("HEDWIG_SMTP_PORT")); rawPort != "" {
 		p, err := strconv.Atoi(rawPort)
 		if err != nil || p < 1 || p > 65535 {
-			return nil, warnings, errors.New("HEDWIG_SMTP_PORT must be between 1 and 65535")
+			return nil, errors.New("HEDWIG_SMTP_PORT must be between 1 and 65535")
 		}
 		port = p
 	}
 
-	security := strings.ToLower(strings.TrimSpace(get("HEDWIG_SMTP_SECURITY", "CODEGEN_SMTP_SECURITY")))
+	security := strings.ToLower(strings.TrimSpace(os.Getenv("HEDWIG_SMTP_SECURITY")))
 	if security == "" {
 		security = "starttls"
 	}
 	switch security {
 	case "starttls", "tls", "none":
 	default:
-		return nil, warnings, errors.New("HEDWIG_SMTP_SECURITY must be starttls, tls, or none")
+		return nil, errors.New("HEDWIG_SMTP_SECURITY must be starttls, tls, or none")
 	}
 
-	username := get("HEDWIG_SMTP_USERNAME", "CODEGEN_SMTP_USERNAME")
-	password := get("HEDWIG_SMTP_PASSWORD", "CODEGEN_SMTP_PASSWORD")
+	username := os.Getenv("HEDWIG_SMTP_USERNAME")
+	password := os.Getenv("HEDWIG_SMTP_PASSWORD")
 	if (username != "" || password != "") && security == "none" {
-		return nil, warnings, errors.New("HEDWIG_SMTP_USERNAME and HEDWIG_SMTP_PASSWORD cannot be used with HEDWIG_SMTP_SECURITY=none")
+		return nil, errors.New("HEDWIG_SMTP_USERNAME and HEDWIG_SMTP_PASSWORD cannot be used with HEDWIG_SMTP_SECURITY=none")
 	}
 	if (username == "") != (password == "") {
-		return nil, warnings, errors.New("HEDWIG_SMTP_USERNAME and HEDWIG_SMTP_PASSWORD must both be set when authenticating")
+		return nil, errors.New("HEDWIG_SMTP_USERNAME and HEDWIG_SMTP_PASSWORD must both be set when authenticating")
 	}
 
-	fromRaw := strings.TrimSpace(get("HEDWIG_SMTP_FROM_ADDRESS", "CODEGEN_SMTP_FROM_ADDRESS"))
+	fromRaw := strings.TrimSpace(os.Getenv("HEDWIG_SMTP_FROM_ADDRESS"))
 	if fromRaw == "" {
-		return nil, warnings, errors.New("HEDWIG_SMTP_FROM_ADDRESS is required when HEDWIG_SMTP_HOST is set")
+		return nil, errors.New("HEDWIG_SMTP_FROM_ADDRESS is required when HEDWIG_SMTP_HOST is set")
 	}
 	fromAddr, err := core.ValidateEmailAddress(fromRaw)
 	if err != nil {
-		return nil, warnings, fmt.Errorf("HEDWIG_SMTP_FROM_ADDRESS: %w", err)
+		return nil, fmt.Errorf("HEDWIG_SMTP_FROM_ADDRESS: %w", err)
 	}
 
 	timeoutSec := 5
-	if rawTimeout := strings.TrimSpace(get("HEDWIG_SMTP_TIMEOUT_SECONDS", "CODEGEN_SMTP_TIMEOUT_SECONDS")); rawTimeout != "" {
+	if rawTimeout := strings.TrimSpace(os.Getenv("HEDWIG_SMTP_TIMEOUT_SECONDS")); rawTimeout != "" {
 		t, err := strconv.Atoi(rawTimeout)
 		if err != nil || t < 1 || t > 8 {
-			return nil, warnings, errors.New("HEDWIG_SMTP_TIMEOUT_SECONDS must be between 1 and 8")
+			return nil, errors.New("HEDWIG_SMTP_TIMEOUT_SECONDS must be between 1 and 8")
 		}
 		timeoutSec = t
 	}
@@ -113,7 +86,7 @@ func LoadSMTPFromEnv() (*SMTPSettings, []EnvWarning, error) {
 		Password:    password,
 		FromAddress: fromAddr,
 		Timeout:     time.Duration(timeoutSec) * time.Second,
-	}, warnings, nil
+	}, nil
 }
 
 // WhatsAppSettings holds parsed WhatsApp environment variables.

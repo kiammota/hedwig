@@ -10,7 +10,7 @@ import (
 )
 
 func TestRunTestSendEvolution(t *testing.T) {
-	clearHedwigAndCodegenEnv(t)
+	clearHedwigEnv(t)
 
 	var gotBody map[string]any
 	evo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -55,7 +55,7 @@ func TestRunTestSendEvolution(t *testing.T) {
 }
 
 func TestRunTestSendMeta(t *testing.T) {
-	clearHedwigAndCodegenEnv(t)
+	clearHedwigEnv(t)
 
 	var sent bool
 	graph := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

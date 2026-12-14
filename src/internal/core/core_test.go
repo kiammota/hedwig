@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"codegen/internal/core"
-	"codegen/internal/store/memory"
+	"hedwig/internal/core"
+	"hedwig/internal/store/memory"
 )
 
 func TestCodeGenerationProducesNumericLength(t *testing.T) {

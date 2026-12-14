@@ -14,12 +14,12 @@ import (
 	"strings"
 	"time"
 
-	"codegen/internal/core"
-	"codegen/internal/delivery/whatsapp/evolution"
+	"hedwig/internal/core"
+	"hedwig/internal/delivery/whatsapp/evolution"
 )
 
 const (
-	serviceContextKey     contextKey = "codegen-service"
+	serviceContextKey     contextKey = "hedwig-service"
 	consoleUserContextKey contextKey = "hedwig-console-user"
 )
 
@@ -170,14 +170,14 @@ func NewServer(store core.Store, limits core.Limits, adminToken string, opts ...
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /codegen", s.health)
-	mux.HandleFunc("POST /codegen/raw", s.raw)
-	mux.HandleFunc("POST /codegen", s.create)
-	mux.HandleFunc("POST /codegen/send/email", s.sendEmail)
-	mux.HandleFunc("POST /codegen/send/whatsapp", s.sendWhatsApp)
-	mux.HandleFunc("GET /codegen/deliveries/{delivery_id}", s.getDelivery)
-	mux.HandleFunc("POST /codegen/validate", s.validate)
-	mux.HandleFunc("DELETE /codegen/{owner}", s.remove)
+	mux.HandleFunc("GET /hedwig", s.health)
+	mux.HandleFunc("POST /hedwig/raw", s.raw)
+	mux.HandleFunc("POST /hedwig", s.create)
+	mux.HandleFunc("POST /hedwig/send/email", s.sendEmail)
+	mux.HandleFunc("POST /hedwig/send/whatsapp", s.sendWhatsApp)
+	mux.HandleFunc("GET /hedwig/deliveries/{delivery_id}", s.getDelivery)
+	mux.HandleFunc("POST /hedwig/validate", s.validate)
+	mux.HandleFunc("DELETE /hedwig/{owner}", s.remove)
 	mux.HandleFunc("GET /metrics", s.metrics.ServeHTTP)
 	mux.HandleFunc("GET /admin/services", s.listServices)
 	mux.HandleFunc("POST /admin/services", s.createService)
@@ -218,7 +218,7 @@ func secureEqual(a, b string) bool {
 func (s *server) withAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Public health check, webhook endpoints, console static assets, and console login bypass bearer auth.
-		if (r.Method == http.MethodGet && (r.URL.Path == "/codegen" || r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/assets/"))) ||
+		if (r.Method == http.MethodGet && (r.URL.Path == "/hedwig" || r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/assets/"))) ||
 			r.URL.Path == "/webhooks/whatsapp" ||
 			r.URL.Path == "/webhooks/evolution" ||
 			(r.Method == http.MethodPost && r.URL.Path == "/console/api/login") {
@@ -255,14 +255,14 @@ func (s *server) withAuth(next http.Handler) http.Handler {
 				writeError(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
-			r.Header.Set("X-Codegen-Internal-Service", "admin")
+			r.Header.Set("X-Hedwig-Internal-Service", "admin")
 			ctx := context.WithValue(r.Context(), serviceContextKey, "admin")
 			ctx = context.WithValue(ctx, consoleUserContextKey, consoleUser)
 			r = r.WithContext(ctx)
 			next.ServeHTTP(w, r)
 			return
 		}
-		if !strings.HasPrefix(r.URL.Path, "/codegen") || token == "" {
+		if !strings.HasPrefix(r.URL.Path, "/hedwig") || token == "" {
 			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
@@ -277,7 +277,7 @@ func (s *server) withAuth(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
-		r.Header.Set("X-Codegen-Internal-Service", service)
+		r.Header.Set("X-Hedwig-Internal-Service", service)
 		r = r.WithContext(context.WithValue(r.Context(), serviceContextKey, service))
 		next.ServeHTTP(w, r)
 	})

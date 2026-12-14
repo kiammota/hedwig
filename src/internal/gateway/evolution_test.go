@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"codegen/internal/core"
-	"codegen/internal/delivery/catalog"
-	"codegen/internal/delivery/whatsapp/evolution"
-	"codegen/internal/gateway"
-	"codegen/internal/store/memory"
+	"hedwig/internal/core"
+	"hedwig/internal/delivery/catalog"
+	"hedwig/internal/delivery/whatsapp/evolution"
+	"hedwig/internal/gateway"
+	"hedwig/internal/store/memory"
 )
 
 func TestOneRequestWhatsAppSendWithEvolutionAndValidate(t *testing.T) {
@@ -61,7 +61,7 @@ func TestOneRequestWhatsAppSendWithEvolutionAndValidate(t *testing.T) {
 	}
 
 	// One-request send with only owner and to.
-	req := httptest.NewRequest(http.MethodPost, "/codegen/send/whatsapp", bytes.NewBufferString(`{"owner":"user-1","to":"+5511999990001"}`))
+	req := httptest.NewRequest(http.MethodPost, "/hedwig/send/whatsapp", bytes.NewBufferString(`{"owner":"user-1","to":"+5511999990001"}`))
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -88,7 +88,7 @@ func TestOneRequestWhatsAppSendWithEvolutionAndValidate(t *testing.T) {
 	}
 
 	// Validate code works normally.
-	valReq := httptest.NewRequest(http.MethodPost, "/codegen/validate", bytes.NewBufferString(`{"owner":"user-1","code":"`+sentReq.Code+`"}`))
+	valReq := httptest.NewRequest(http.MethodPost, "/hedwig/validate", bytes.NewBufferString(`{"owner":"user-1","code":"`+sentReq.Code+`"}`))
 	valReq.Header.Set("Authorization", "Bearer "+key)
 	valReq.Header.Set("Content-Type", "application/json")
 	valRec := httptest.NewRecorder()
@@ -120,7 +120,7 @@ func TestOneRequestWhatsAppSendWithEvolutionAndValidate(t *testing.T) {
 	}
 
 	// Delivery record has provider="evolution" and status="delivered".
-	getReq := httptest.NewRequest(http.MethodGet, "/codegen/deliveries/"+sendResp.DeliveryID, nil)
+	getReq := httptest.NewRequest(http.MethodGet, "/hedwig/deliveries/"+sendResp.DeliveryID, nil)
 	getReq.Header.Set("Authorization", "Bearer "+key)
 	getRec := httptest.NewRecorder()
 	h.ServeHTTP(getRec, getReq)
@@ -145,7 +145,7 @@ func TestOneRequestWhatsAppSendWithEvolutionAndValidate(t *testing.T) {
 	mReq.Header.Set("Authorization", "Bearer "+testAdminToken)
 	mRec := httptest.NewRecorder()
 	h.ServeHTTP(mRec, mReq)
-	if mRec.Code != http.StatusOK || !strings.Contains(mRec.Body.String(), "codegen_evolution_connection_up 0") {
+	if mRec.Code != http.StatusOK || !strings.Contains(mRec.Body.String(), "hedwig_evolution_connection_up 0") {
 		t.Fatalf("metrics missing evolution gauge 0: %d %s", mRec.Code, mRec.Body.String())
 	}
 
@@ -167,7 +167,7 @@ func TestOneRequestWhatsAppSendWithEvolutionAndValidate(t *testing.T) {
 	}
 
 	// When connection is down, SendWhatsApp fails fast with 503.
-	downReq := httptest.NewRequest(http.MethodPost, "/codegen/send/whatsapp", bytes.NewBufferString(`{"owner":"user-2","to":"+5511999990002"}`))
+	downReq := httptest.NewRequest(http.MethodPost, "/hedwig/send/whatsapp", bytes.NewBufferString(`{"owner":"user-2","to":"+5511999990002"}`))
 	downReq.Header.Set("Authorization", "Bearer "+key)
 	downReq.Header.Set("Content-Type", "application/json")
 	downRec := httptest.NewRecorder()
@@ -212,7 +212,7 @@ func TestEvolutionMaxPerMinuteCeilingAndSideBySideProviders(t *testing.T) {
 	}
 
 	// First Evolution send succeeds.
-	r1 := httptest.NewRequest(http.MethodPost, "/codegen/send/whatsapp", bytes.NewBufferString(`{"owner":"o1","to":"+5511999990001"}`))
+	r1 := httptest.NewRequest(http.MethodPost, "/hedwig/send/whatsapp", bytes.NewBufferString(`{"owner":"o1","to":"+5511999990001"}`))
 	r1.Header.Set("Authorization", "Bearer "+key)
 	r1.Header.Set("Content-Type", "application/json")
 	rec1 := httptest.NewRecorder()
@@ -222,7 +222,7 @@ func TestEvolutionMaxPerMinuteCeilingAndSideBySideProviders(t *testing.T) {
 	}
 
 	// Second Evolution send in same minute hits EvolutionMaxPerMinute -> 503 with Retry-After.
-	r2 := httptest.NewRequest(http.MethodPost, "/codegen/send/whatsapp", bytes.NewBufferString(`{"owner":"o2","to":"+5511999990002"}`))
+	r2 := httptest.NewRequest(http.MethodPost, "/hedwig/send/whatsapp", bytes.NewBufferString(`{"owner":"o2","to":"+5511999990002"}`))
 	r2.Header.Set("Authorization", "Bearer "+key)
 	r2.Header.Set("Content-Type", "application/json")
 	rec2 := httptest.NewRecorder()

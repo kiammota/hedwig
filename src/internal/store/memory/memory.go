@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"codegen/internal/core"
+	"hedwig/internal/core"
 )
 
 // Store is a thread-safe in-memory implementation of core.Store for unit tests.

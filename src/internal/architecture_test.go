@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-const modulePrefix = "codegen/internal/"
+const modulePrefix = "hedwig/internal/"
 
 func TestLayeredArchitectureImports(t *testing.T) {
 	fset := token.NewFileSet()
@@ -52,19 +52,19 @@ func isAllowedImport(pkgDir, imp string) bool {
 	case pkgDir == "core":
 		return false
 	case pkgDir == "store/memory":
-		return imp == "codegen/internal/core"
+		return imp == "hedwig/internal/core"
 	case pkgDir == "store/mongo":
-		return imp == "codegen/internal/core" || strings.HasPrefix(imp, "go.mongodb.org/mongo-driver/v2/")
+		return imp == "hedwig/internal/core" || strings.HasPrefix(imp, "go.mongodb.org/mongo-driver/v2/")
 	case pkgDir == "delivery/catalog":
-		return imp == "codegen/internal/core" || imp == "go.yaml.in/yaml/v3"
+		return imp == "hedwig/internal/core" || imp == "go.yaml.in/yaml/v3"
 	case pkgDir == "delivery/email":
-		return imp == "codegen/internal/core" || imp == "github.com/wneessen/go-mail"
+		return imp == "hedwig/internal/core" || imp == "github.com/wneessen/go-mail"
 	case pkgDir == "delivery/whatsapp/meta" || pkgDir == "delivery/whatsapp/evolution":
-		return imp == "codegen/internal/core"
+		return imp == "hedwig/internal/core"
 	case pkgDir == "gateway":
-		return imp == "codegen/internal/core" || imp == "codegen/internal/delivery/whatsapp/meta" || imp == "codegen/internal/delivery/whatsapp/evolution"
+		return imp == "hedwig/internal/core" || imp == "hedwig/internal/delivery/whatsapp/meta" || imp == "hedwig/internal/delivery/whatsapp/evolution"
 	case pkgDir == "config":
-		return imp == "codegen/internal/core"
+		return imp == "hedwig/internal/core"
 	default:
 		return false
 	}

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"codegen/internal/core"
+	"hedwig/internal/core"
 )
 
 // Meta Graph API error codes verified against:

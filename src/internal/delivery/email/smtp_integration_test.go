@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"codegen/internal/core"
-	"codegen/internal/delivery/catalog"
-	"codegen/internal/delivery/email"
-	"codegen/internal/gateway"
-	"codegen/internal/store/memory"
+	"hedwig/internal/core"
+	"hedwig/internal/delivery/catalog"
+	"hedwig/internal/delivery/email"
+	"hedwig/internal/gateway"
+	"hedwig/internal/store/memory"
 )
 
 type mailpitSummary struct {
@@ -50,11 +50,11 @@ func mailpitClient(t *testing.T) (smtpHost string, smtpPort int, apiBase string)
 	t.Helper()
 	smtpAddr := os.Getenv("HEDWIG_TEST_SMTP_ADDR")
 	if smtpAddr == "" {
-		smtpAddr = os.Getenv("CODEGEN_TEST_SMTP_ADDR")
+		smtpAddr = os.Getenv("HEDWIG_TEST_SMTP_ADDR")
 	}
 	apiBase = os.Getenv("HEDWIG_TEST_MAILPIT_API")
 	if apiBase == "" {
-		apiBase = os.Getenv("CODEGEN_TEST_MAILPIT_API")
+		apiBase = os.Getenv("HEDWIG_TEST_MAILPIT_API")
 	}
 	apiBase = strings.TrimRight(apiBase, "/")
 	if smtpAddr == "" || apiBase == "" {
@@ -213,7 +213,7 @@ func TestSMTPIntegrationEndToEndHandlerAndValidate(t *testing.T) {
 		gateway.WithEmailSender(sender),
 	)
 
-	req, _ := http.NewRequest(http.MethodPost, "/codegen/send/email", strings.NewReader(`{"owner":"e2e-user","to":"e2e@example.com","digits":6,"template":"login","locale":"pt-BR","variables":{"name":"Maria"}}`))
+	req, _ := http.NewRequest(http.MethodPost, "/hedwig/send/email", strings.NewReader(`{"owner":"e2e-user","to":"e2e@example.com","digits":6,"template":"login","locale":"pt-BR","variables":{"name":"Maria"}}`))
 	req.Header.Set("Authorization", "Bearer "+alphaKey)
 	rec := newRecorder()
 	h.ServeHTTP(rec, req)
@@ -248,7 +248,7 @@ func TestSMTPIntegrationEndToEndHandlerAndValidate(t *testing.T) {
 		t.Fatalf("code not found in Mailpit message: %q", detail.Text)
 	}
 
-	valReq, _ := http.NewRequest(http.MethodPost, "/codegen/validate", strings.NewReader(`{"owner":"e2e-user","code":"`+code+`"}`))
+	valReq, _ := http.NewRequest(http.MethodPost, "/hedwig/validate", strings.NewReader(`{"owner":"e2e-user","code":"`+code+`"}`))
 	valReq.Header.Set("Authorization", "Bearer "+alphaKey)
 	valRec := newRecorder()
 	h.ServeHTTP(valRec, valReq)

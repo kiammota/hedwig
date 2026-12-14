@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func clearHedwigAndCodegenEnv(t *testing.T) {
+func clearHedwigEnv(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{
 		"MONGODB_URI",
@@ -42,7 +42,7 @@ func clearHedwigAndCodegenEnv(t *testing.T) {
 }
 
 func TestCheckValidDirectoryWithoutMongoOrAdminToken(t *testing.T) {
-	clearHedwigAndCodegenEnv(t)
+	clearHedwigEnv(t)
 
 	cfgPath := filepath.Join(t.TempDir(), "missing-hedwig.toml")
 	t.Setenv("HEDWIG_CONFIG", cfgPath)
@@ -61,7 +61,7 @@ func TestCheckValidDirectoryWithoutMongoOrAdminToken(t *testing.T) {
 }
 
 func TestCheckBrokenDirectoryReportsOffendingFile(t *testing.T) {
-	clearHedwigAndCodegenEnv(t)
+	clearHedwigEnv(t)
 	t.Setenv("HEDWIG_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
 
 	invalidDir := filepath.Join("internal", "delivery", "catalog", "testdata", "templates", "invalid_sms")
@@ -75,7 +75,7 @@ func TestCheckBrokenDirectoryReportsOffendingFile(t *testing.T) {
 }
 
 func TestCheckInvalidSMTPConfigFails(t *testing.T) {
-	clearHedwigAndCodegenEnv(t)
+	clearHedwigEnv(t)
 	t.Setenv("HEDWIG_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
 	t.Setenv("HEDWIG_SMTP_HOST", "smtp.example.com")
 	t.Setenv("HEDWIG_SMTP_SECURITY", "none")
@@ -90,7 +90,7 @@ func TestCheckInvalidSMTPConfigFails(t *testing.T) {
 }
 
 func TestCheckWhatsAppOnlineAgainstMockGraphAPI(t *testing.T) {
-	clearHedwigAndCodegenEnv(t)
+	clearHedwigEnv(t)
 	t.Setenv("HEDWIG_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
 
 	graph := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -151,7 +151,7 @@ templates:
 }
 
 func TestRunCheckEvolutionOnline(t *testing.T) {
-	clearHedwigAndCodegenEnv(t)
+	clearHedwigEnv(t)
 	state := "open"
 	evo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/instance/connectionState/hedwig-dev" {

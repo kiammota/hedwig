@@ -8,7 +8,7 @@ import (
 
 	"github.com/wneessen/go-mail"
 
-	"codegen/internal/core"
+	"hedwig/internal/core"
 )
 
 const (

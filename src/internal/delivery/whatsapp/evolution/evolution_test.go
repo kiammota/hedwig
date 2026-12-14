@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"codegen/internal/core"
-	"codegen/internal/delivery/whatsapp/evolution"
+	"hedwig/internal/core"
+	"hedwig/internal/delivery/whatsapp/evolution"
 )
 
 func TestEvolutionSendSuccessAndErrors(t *testing.T) {

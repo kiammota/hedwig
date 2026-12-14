@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"codegen/internal/core"
+	"hedwig/internal/core"
 )
 
 const maxGraphResponseBytes = 1 << 20 // 1 MiB

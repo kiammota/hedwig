@@ -18,11 +18,11 @@ import (
 	"testing"
 	"time"
 
-	"codegen/internal/core"
-	"codegen/internal/delivery/catalog"
-	"codegen/internal/delivery/whatsapp/evolution"
-	"codegen/internal/gateway"
-	"codegen/internal/store/memory"
+	"hedwig/internal/core"
+	"hedwig/internal/delivery/catalog"
+	"hedwig/internal/delivery/whatsapp/evolution"
+	"hedwig/internal/gateway"
+	"hedwig/internal/store/memory"
 )
 
 const (
@@ -146,7 +146,7 @@ func TestSendWhatsAppSuccessAndDeliveryStatusLookup(t *testing.T) {
 		gateway.WithClock(func() time.Time { return now }),
 	)
 
-	status, body := serviceRequest(t, h, http.MethodPost, "/codegen/send/whatsapp", `{
+	status, body := serviceRequest(t, h, http.MethodPost, "/hedwig/send/whatsapp", `{
 		"owner": "user@example.com",
 		"to": "+5511999990001",
 		"digits": 6,
@@ -178,17 +178,17 @@ func TestSendWhatsAppSuccessAndDeliveryStatusLookup(t *testing.T) {
 	}
 
 	// Delivery lookup succeeds for alpha and returns 404 for beta.
-	status, deliv := serviceRequest(t, h, http.MethodGet, "/codegen/deliveries/"+deliveryID, "")
+	status, deliv := serviceRequest(t, h, http.MethodGet, "/hedwig/deliveries/"+deliveryID, "")
 	if status != http.StatusOK || deliv["delivery_id"] != deliveryID || deliv["status"] != "accepted" {
 		t.Fatalf("get delivery = %d %v", status, deliv)
 	}
-	status, _, _ = doRequest(t, h, http.MethodGet, "/codegen/deliveries/"+deliveryID, "", testBetaKey)
+	status, _, _ = doRequest(t, h, http.MethodGet, "/hedwig/deliveries/"+deliveryID, "", testBetaKey)
 	if status != http.StatusNotFound {
 		t.Fatalf("cross-service delivery lookup = %d, want 404", status)
 	}
 
 	// Returned code validates once.
-	status, val := serviceRequest(t, h, http.MethodPost, "/codegen/validate", `{"owner":"user@example.com","code":"`+req.Code+`"}`)
+	status, val := serviceRequest(t, h, http.MethodPost, "/hedwig/validate", `{"owner":"user@example.com","code":"`+req.Code+`"}`)
 	if status != http.StatusOK || val["valid"] != true {
 		t.Fatalf("validate = %d %v", status, val)
 	}
@@ -210,7 +210,7 @@ func TestSendWhatsAppExpirationAlignmentAndCooldown(t *testing.T) {
 	)
 
 	// login template declares code_expiration_minutes: 5 -> 299s must fail with 400.
-	status, body := serviceRequest(t, h, http.MethodPost, "/codegen/send/whatsapp", `{
+	status, body := serviceRequest(t, h, http.MethodPost, "/hedwig/send/whatsapp", `{
 		"owner": "u1",
 		"to": "+5511999990002",
 		"digits": 6,
@@ -222,7 +222,7 @@ func TestSendWhatsAppExpirationAlignmentAndCooldown(t *testing.T) {
 	}
 
 	// Default expiration on login (default is 300s, matches 5m = 300s).
-	status, body = serviceRequest(t, h, http.MethodPost, "/codegen/send/whatsapp", `{
+	status, body = serviceRequest(t, h, http.MethodPost, "/hedwig/send/whatsapp", `{
 		"owner": "u1",
 		"to": "+5511999990002",
 		"digits": 6,
@@ -235,7 +235,7 @@ func TestSendWhatsAppExpirationAlignmentAndCooldown(t *testing.T) {
 
 	// Immediate second send hits cooldown (429 + Retry-After) and preserves the first code.
 	now = now.Add(10 * time.Second)
-	status, rlBody, hdr := doRequest(t, h, http.MethodPost, "/codegen/send/whatsapp", `{
+	status, rlBody, hdr := doRequest(t, h, http.MethodPost, "/hedwig/send/whatsapp", `{
 		"owner": "u1",
 		"to": "+5511999990002",
 		"digits": 6,
@@ -245,7 +245,7 @@ func TestSendWhatsAppExpirationAlignmentAndCooldown(t *testing.T) {
 		t.Fatalf("cooldown = %d %v Retry-After=%q", status, rlBody, hdr.Get("Retry-After"))
 	}
 
-	status, val := serviceRequest(t, h, http.MethodPost, "/codegen/validate", `{"owner":"u1","code":"`+firstReq.Code+`"}`)
+	status, val := serviceRequest(t, h, http.MethodPost, "/hedwig/validate", `{"owner":"u1","code":"`+firstReq.Code+`"}`)
 	if status != http.StatusOK || val["valid"] != true {
 		t.Fatalf("original code must remain valid after 429: %d %v", status, val)
 	}
@@ -292,7 +292,7 @@ func TestSendWhatsAppErrorMappingAndRollBack(t *testing.T) {
 			}
 			h := gateway.NewServer(store, testLimits(), testAdminToken, gateway.WithTemplates(cat), gateway.WithWhatsAppSender(sender))
 
-			status, _, hdr := doRequest(t, h, http.MethodPost, "/codegen/send/whatsapp", `{
+			status, _, hdr := doRequest(t, h, http.MethodPost, "/hedwig/send/whatsapp", `{
 				"owner": "u-err",
 				"to": "+5511999990003",
 				"digits": 6,
@@ -355,7 +355,7 @@ func TestWhatsAppWebhookVerifySignatureStatusAndReported(t *testing.T) {
 	}
 
 	// Send first message.
-	status, sendResp := serviceRequest(t, h, http.MethodPost, "/codegen/send/whatsapp", `{
+	status, sendResp := serviceRequest(t, h, http.MethodPost, "/hedwig/send/whatsapp", `{
 		"owner": "u-wh",
 		"to": "+5511999990004",
 		"digits": 6,
@@ -385,7 +385,7 @@ func TestWhatsAppWebhookVerifySignatureStatusAndReported(t *testing.T) {
 	if code, _ := postSignedWebhook(t, h, testWAAppSecret, deliveredPayload); code != http.StatusOK {
 		t.Fatalf("delivered webhook = %d", code)
 	}
-	_, deliv := serviceRequest(t, h, http.MethodGet, "/codegen/deliveries/"+delivID1, "")
+	_, deliv := serviceRequest(t, h, http.MethodGet, "/hedwig/deliveries/"+delivID1, "")
 	if deliv["status"] != "delivered" {
 		t.Fatalf("status = %v, want delivered", deliv["status"])
 	}
@@ -397,7 +397,7 @@ func TestWhatsAppWebhookVerifySignatureStatusAndReported(t *testing.T) {
 	if code, _ := postSignedWebhook(t, h, testWAAppSecret, sentPayload); code != http.StatusOK {
 		t.Fatalf("out-of-order sent webhook = %d", code)
 	}
-	_, deliv = serviceRequest(t, h, http.MethodGet, "/codegen/deliveries/"+delivID1, "")
+	_, deliv = serviceRequest(t, h, http.MethodGet, "/hedwig/deliveries/"+delivID1, "")
 	if deliv["status"] != "delivered" {
 		t.Fatalf("out-of-order status regressed to %v", deliv["status"])
 	}
@@ -410,18 +410,18 @@ func TestWhatsAppWebhookVerifySignatureStatusAndReported(t *testing.T) {
 	if code, _ := postSignedWebhook(t, h, testWAAppSecret, reportedPayload); code != http.StatusOK {
 		t.Fatalf("reported webhook = %d", code)
 	}
-	_, deliv = serviceRequest(t, h, http.MethodGet, "/codegen/deliveries/"+delivID1, "")
+	_, deliv = serviceRequest(t, h, http.MethodGet, "/hedwig/deliveries/"+delivID1, "")
 	if deliv["status"] != "reported" {
 		t.Fatalf("status = %v, want reported", deliv["status"])
 	}
-	_, val := serviceRequest(t, h, http.MethodPost, "/codegen/validate", `{"owner":"u-wh","code":"`+code1+`"}`)
+	_, val := serviceRequest(t, h, http.MethodPost, "/hedwig/validate", `{"owner":"u-wh","code":"`+code1+`"}`)
 	if val["valid"] != false {
 		t.Fatalf("reported code must be invalidated, got %v", val)
 	}
 
 	// Now advance clock past cooldown, send msg2, then replace code via /codegen before a late failed webhook for msg2 arrives.
 	now = now.Add(2 * time.Minute)
-	status, _ = serviceRequest(t, h, http.MethodPost, "/codegen/send/whatsapp", `{
+	status, _ = serviceRequest(t, h, http.MethodPost, "/hedwig/send/whatsapp", `{
 		"owner": "u-wh",
 		"to": "+5511999990004",
 		"digits": 6,
@@ -430,7 +430,7 @@ func TestWhatsAppWebhookVerifySignatureStatusAndReported(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("send2 = %d", status)
 	}
-	_, newCodeResp := serviceRequest(t, h, http.MethodPost, "/codegen", `{"owner":"u-wh","digits":6}`)
+	_, newCodeResp := serviceRequest(t, h, http.MethodPost, "/hedwig", `{"owner":"u-wh","digits":6}`)
 	newCode := newCodeResp["code"].(string)
 
 	failedMsg2 := []byte(`{
@@ -441,7 +441,7 @@ func TestWhatsAppWebhookVerifySignatureStatusAndReported(t *testing.T) {
 		t.Fatalf("failed webhook = %d", code)
 	}
 	// New replacement code must NOT be deleted by msg2's stale generation failure!
-	_, val = serviceRequest(t, h, http.MethodPost, "/codegen/validate", `{"owner":"u-wh","code":"`+newCode+`"}`)
+	_, val = serviceRequest(t, h, http.MethodPost, "/hedwig/validate", `{"owner":"u-wh","code":"`+newCode+`"}`)
 	if val["valid"] != true {
 		t.Fatalf("stale failed webhook deleted newer code generation! got %v", val)
 	}
@@ -453,10 +453,10 @@ func TestWhatsAppWebhookVerifySignatureStatusAndReported(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	metricsBody := rec.Body.String()
 	for _, want := range []string{
-		`codegen_deliveries_total{channel="whatsapp",provider="meta",service="alpha",result="accepted"} 2`,
-		`codegen_delivery_status_total{channel="whatsapp",provider="meta",status="reported"} 1`,
-		`codegen_whatsapp_webhook_events_total{provider="meta",result="invalid_signature"} 1`,
-		`codegen_whatsapp_webhook_events_total{provider="meta",result="processed"} 3`,
+		`hedwig_deliveries_total{channel="whatsapp",provider="meta",service="alpha",result="accepted"} 2`,
+		`hedwig_delivery_status_total{channel="whatsapp",provider="meta",status="reported"} 1`,
+		`hedwig_whatsapp_webhook_events_total{provider="meta",result="invalid_signature"} 1`,
+		`hedwig_whatsapp_webhook_events_total{provider="meta",result="processed"} 3`,
 	} {
 		if !strings.Contains(metricsBody, want) {
 			t.Fatalf("metrics missing %q:\n%s", want, metricsBody)
@@ -476,7 +476,7 @@ func TestWhatsAppLogsRedactCodeAndPhone(t *testing.T) {
 	h := gateway.NewServer(store, testLimits(), testAdminToken, gateway.WithTemplates(cat), gateway.WithWhatsAppSender(sender))
 
 	phone := "+5511987654321"
-	status, _ := serviceRequest(t, h, http.MethodPost, "/codegen/send/whatsapp", `{
+	status, _ := serviceRequest(t, h, http.MethodPost, "/hedwig/send/whatsapp", `{
 		"owner": "u-log",
 		"to": "`+phone+`",
 		"digits": 6,
@@ -496,12 +496,12 @@ func TestWhatsAppLogsRedactCodeAndPhone(t *testing.T) {
 }
 
 func TestRouteLabelWhatsAppRoutes(t *testing.T) {
-	r1 := httptest.NewRequest(http.MethodPost, "/codegen/send/whatsapp", nil)
-	if got := gateway.RouteLabel(r1); got != "POST /codegen/send/whatsapp" {
+	r1 := httptest.NewRequest(http.MethodPost, "/hedwig/send/whatsapp", nil)
+	if got := gateway.RouteLabel(r1); got != "POST /hedwig/send/whatsapp" {
 		t.Fatalf("RouteLabel = %q", got)
 	}
-	r2 := httptest.NewRequest(http.MethodGet, "/codegen/deliveries/deliv-123", nil)
-	if got := gateway.RouteLabel(r2); got != "GET /codegen/deliveries/{delivery_id}" {
+	r2 := httptest.NewRequest(http.MethodGet, "/hedwig/deliveries/deliv-123", nil)
+	if got := gateway.RouteLabel(r2); got != "GET /hedwig/deliveries/{delivery_id}" {
 		t.Fatalf("RouteLabel = %q", got)
 	}
 	r3 := httptest.NewRequest(http.MethodPost, "/webhooks/whatsapp", nil)

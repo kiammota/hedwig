@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"codegen/internal/config"
-	"codegen/internal/core"
-	"codegen/internal/delivery/whatsapp/evolution"
-	"codegen/internal/delivery/whatsapp/meta"
+	"hedwig/internal/config"
+	"hedwig/internal/core"
+	"hedwig/internal/delivery/whatsapp/evolution"
+	"hedwig/internal/delivery/whatsapp/meta"
 )
 
 func runTestSend(args []string, in io.Reader, out io.Writer) error {

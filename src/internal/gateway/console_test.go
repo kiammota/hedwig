@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"codegen/internal/core"
-	"codegen/internal/delivery/catalog"
-	"codegen/internal/gateway"
-	"codegen/internal/store/memory"
+	"hedwig/internal/core"
+	"hedwig/internal/delivery/catalog"
+	"hedwig/internal/gateway"
+	"hedwig/internal/store/memory"
 )
 
 func newConsoleTestServer(t *testing.T, store *memory.Store) http.Handler {

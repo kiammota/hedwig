@@ -11,8 +11,8 @@ func TestClientCannotSpoofInternalServiceHeader(t *testing.T) {
 	handler := withObservability(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}), metrics)
-	req := httptest.NewRequest(http.MethodGet, "/codegen", nil)
-	req.Header.Set("X-Codegen-Internal-Service", "forged-service")
+	req := httptest.NewRequest(http.MethodGet, "/hedwig", nil)
+	req.Header.Set("X-Hedwig-Internal-Service", "forged-service")
 	handler.ServeHTTP(httptest.NewRecorder(), req)
 
 	for key := range metrics.requests {

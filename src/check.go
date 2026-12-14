@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"codegen/internal/config"
-	"codegen/internal/delivery/catalog"
-	"codegen/internal/delivery/whatsapp/evolution"
-	"codegen/internal/delivery/whatsapp/meta"
+	"hedwig/internal/config"
+	"hedwig/internal/delivery/catalog"
+	"hedwig/internal/delivery/whatsapp/evolution"
+	"hedwig/internal/delivery/whatsapp/meta"
 )
 
 func runCheck(args []string) (string, error) {
@@ -29,16 +29,10 @@ func runCheck(args []string) (string, error) {
 	var b strings.Builder
 	var errs []string
 
-	cfgPathRes, cfgWarnings, err := config.ResolveConfigPath()
-	for _, w := range cfgWarnings {
-		fmt.Fprintf(&b, "warning: %s is deprecated; use %s\n", w.OldName, w.NewName)
-	}
+	cfgPathRes, err := config.ResolveConfigPath()
 	if err != nil {
 		errs = append(errs, fmt.Sprintf("config: %v", err))
 	} else {
-		if cfgPathRes.Source == "legacy" {
-			fmt.Fprintf(&b, "warning: using legacy config %s (new default is %s)\n", cfgPathRes.Path, cfgPathRes.NewPath)
-		}
 		cfg, exists, err := config.LoadReadOnly(cfgPathRes.Path)
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("config: %v", err))
@@ -90,10 +84,7 @@ func runCheck(args []string) (string, error) {
 		}
 	}
 
-	tmplRes, tmplExists, tmplWarnings, userDirErr := config.ResolveTemplatesDir(*templatesFlag)
-	for _, w := range tmplWarnings {
-		fmt.Fprintf(&b, "warning: %s is deprecated; use %s\n", w.OldName, w.NewName)
-	}
+	tmplRes, tmplExists, userDirErr := config.ResolveTemplatesDir(*templatesFlag)
 
 	var loadedCatalog *catalog.Catalog
 	if userDirErr != nil {
@@ -135,10 +126,7 @@ func runCheck(args []string) (string, error) {
 		}
 	}
 
-	smtpCfg, smtpWarnings, err := config.LoadSMTPFromEnv()
-	for _, w := range smtpWarnings {
-		fmt.Fprintf(&b, "warning: %s is deprecated; use %s\n", w.OldName, w.NewName)
-	}
+	smtpCfg, err := config.LoadSMTPFromEnv()
 	if err != nil {
 		errs = append(errs, fmt.Sprintf("smtp: %v", err))
 	} else if smtpCfg == nil {

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"codegen/internal/core"
+	"hedwig/internal/core"
 )
 
 const MaxWebhookBodyBytes = 2 * 1024 * 1024 // 2 MiB

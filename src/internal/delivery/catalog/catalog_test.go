@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"codegen/internal/core"
+	"hedwig/internal/core"
 )
 
 func TestLoadTemplatesValidAndLocaleFallback(t *testing.T) {

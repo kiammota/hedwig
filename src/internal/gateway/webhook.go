@@ -6,9 +6,9 @@ import (
 	"log/slog"
 	"net/http"
 
-	"codegen/internal/core"
-	"codegen/internal/delivery/whatsapp/evolution"
-	"codegen/internal/delivery/whatsapp/meta"
+	"hedwig/internal/core"
+	"hedwig/internal/delivery/whatsapp/evolution"
+	"hedwig/internal/delivery/whatsapp/meta"
 )
 
 func (s *server) whatsappWebhookVerify(w http.ResponseWriter, r *http.Request) {

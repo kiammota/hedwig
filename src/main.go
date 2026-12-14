@@ -14,13 +14,13 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
-	"codegen/internal/config"
-	"codegen/internal/delivery/catalog"
-	"codegen/internal/delivery/email"
-	"codegen/internal/delivery/whatsapp/evolution"
-	"codegen/internal/delivery/whatsapp/meta"
-	"codegen/internal/gateway"
-	mongostore "codegen/internal/store/mongo"
+	"hedwig/internal/config"
+	"hedwig/internal/delivery/catalog"
+	"hedwig/internal/delivery/email"
+	"hedwig/internal/delivery/whatsapp/evolution"
+	"hedwig/internal/delivery/whatsapp/meta"
+	"hedwig/internal/gateway"
+	mongostore "hedwig/internal/store/mongo"
 )
 
 func main() {
@@ -57,30 +57,12 @@ func main() {
 	}
 }
 
-func logEnvWarnings(warnings []config.EnvWarning) {
-	seen := make(map[string]struct{}, len(warnings))
-	for _, w := range warnings {
-		if _, ok := seen[w.OldName]; ok {
-			continue
-		}
-		seen[w.OldName] = struct{}{}
-		slog.Warn("deprecated environment variable used", "old", w.OldName, "replacement", w.NewName)
-	}
-}
-
 func run() error {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
 
-	cfgPathRes, cfgWarnings, err := config.ResolveConfigPath()
-	logEnvWarnings(cfgWarnings)
+	cfgPathRes, err := config.ResolveConfigPath()
 	if err != nil {
 		return err
-	}
-	if cfgPathRes.Source == "legacy" {
-		slog.Warn("using legacy configuration file; migrate to the new path when ready",
-			"legacy_path", cfgPathRes.Path,
-			"new_path", cfgPathRes.NewPath,
-		)
 	}
 	cfg, created, err := config.LoadOrCreate(cfgPathRes.Path)
 	if err != nil {
@@ -105,8 +87,7 @@ func run() error {
 		return fmt.Errorf("resolve WhatsApp provider: %w", err)
 	}
 
-	tmplRes, tmplExists, tmplWarnings, userDirErr := config.ResolveTemplatesDir("")
-	logEnvWarnings(tmplWarnings)
+	tmplRes, tmplExists, userDirErr := config.ResolveTemplatesDir("")
 	if tmplRes.Source == "env" && !tmplExists {
 		return fmt.Errorf("templates directory %q (from env) does not exist", tmplRes.Path)
 	}
@@ -156,8 +137,7 @@ func run() error {
 		gateway.WithTemplates(templates),
 	}
 
-	smtpCfg, smtpWarnings, err := config.LoadSMTPFromEnv()
-	logEnvWarnings(smtpWarnings)
+	smtpCfg, err := config.LoadSMTPFromEnv()
 	if err != nil {
 		return fmt.Errorf("configure SMTP: %w", err)
 	}
@@ -244,8 +224,7 @@ func run() error {
 		slog.Info("whatsapp default provider resolved", "provider", defaultProvider, "source", providerSource, "allow_defaults", waCfg.AllowDefaults)
 	}
 
-	addr, addrWarnings := config.EnvWithAlias("HEDWIG_ADDR", "CODEGEN_ADDR")
-	logEnvWarnings(addrWarnings)
+	addr := os.Getenv("HEDWIG_ADDR")
 	if addr == "" {
 		addr = ":3060"
 	}
@@ -255,8 +234,7 @@ func run() error {
 		return errors.New("MONGODB_URI must be configured (use an authenticated MongoDB connection; TLS is required in production)")
 	}
 
-	adminToken, adminWarnings := config.EnvWithAlias("HEDWIG_ADMIN_TOKEN", "CODEGEN_ADMIN_TOKEN")
-	logEnvWarnings(adminWarnings)
+	adminToken := os.Getenv("HEDWIG_ADMIN_TOKEN")
 	if len(adminToken) < 32 {
 		return errors.New("HEDWIG_ADMIN_TOKEN must be set to at least 32 characters")
 	}
@@ -315,7 +293,7 @@ func run() error {
 		}
 	}()
 
-	store, err := mongostore.New(ctx, client.Database("codegen-codes"))
+	store, err := mongostore.New(ctx, client.Database("hedwig"))
 	if err != nil {
 		return fmt.Errorf("initialize MongoDB store: %w", err)
 	}

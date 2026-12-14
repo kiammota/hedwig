@@ -8,7 +8,7 @@ import (
 	"strings"
 	"syscall"
 
-	"codegen/internal/core"
+	"hedwig/internal/core"
 )
 
 func classifyTransportError(err error) *core.DeliveryError {

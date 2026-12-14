@@ -11,16 +11,14 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
-	"codegen/internal/core"
+	"hedwig/internal/core"
 )
 
 // This test exercises the real MongoDB driver and indexes. CI supplies a MongoDB service;
-// local runs can opt in with HEDWIG_TEST_MONGODB_URI (or CODEGEN_TEST_MONGODB_URI).
+// local runs can opt in with HEDWIG_TEST_MONGODB_URI.
 func TestMongoStoreIntegration(t *testing.T) {
 	uri := os.Getenv("HEDWIG_TEST_MONGODB_URI")
-	if uri == "" {
-		uri = os.Getenv("CODEGEN_TEST_MONGODB_URI")
-	}
+
 	if uri == "" {
 		t.Skip("HEDWIG_TEST_MONGODB_URI is not configured")
 	}
@@ -31,7 +29,7 @@ func TestMongoStoreIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = client.Disconnect(context.Background()) }()
-	dbName := "codegen_test_" + bson.NewObjectID().Hex()
+	dbName := "hedwig_test_" + bson.NewObjectID().Hex()
 	db := client.Database(dbName)
 	defer func() { _ = db.Drop(context.Background()) }()
 

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"codegen/internal/core"
+	"hedwig/internal/core"
 )
 
 const (

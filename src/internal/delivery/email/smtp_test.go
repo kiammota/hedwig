@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"codegen/internal/core"
-	"codegen/internal/delivery/email"
+	"hedwig/internal/core"
+	"hedwig/internal/delivery/email"
 )
 
 func TestNewSMTSenderValidation(t *testing.T) {

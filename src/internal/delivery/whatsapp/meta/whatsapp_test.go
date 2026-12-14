@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"codegen/internal/core"
+	"hedwig/internal/core"
 )
 
 func TestSenderPayloadShapeAndSuccess(t *testing.T) {

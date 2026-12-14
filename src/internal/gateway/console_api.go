@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"codegen/internal/core"
+	"hedwig/internal/core"
 )
 
 // ConsoleDiagnostics holds non-secret installation metadata for the web console.

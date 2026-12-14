@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"codegen/internal/delivery/whatsapp/evolution"
+	"hedwig/internal/delivery/whatsapp/evolution"
 )
 
 type metricKey struct {
@@ -116,20 +116,20 @@ func RouteLabel(r *http.Request) string {
 	}
 	path := r.URL.Path
 	switch {
-	case path == "/codegen":
-		return "GET /codegen"
-	case path == "/codegen/raw":
-		return "POST /codegen/raw"
-	case path == "/codegen/validate":
-		return "POST /codegen/validate"
-	case path == "/codegen/send/email":
-		return "POST /codegen/send/email"
-	case path == "/codegen/send/whatsapp":
-		return "POST /codegen/send/whatsapp"
-	case strings.HasPrefix(path, "/codegen/deliveries/"):
-		return "GET /codegen/deliveries/{delivery_id}"
-	case strings.HasPrefix(path, "/codegen/"):
-		return "DELETE /codegen/{owner}"
+	case path == "/hedwig":
+		return "GET /hedwig"
+	case path == "/hedwig/raw":
+		return "POST /hedwig/raw"
+	case path == "/hedwig/validate":
+		return "POST /hedwig/validate"
+	case path == "/hedwig/send/email":
+		return "POST /hedwig/send/email"
+	case path == "/hedwig/send/whatsapp":
+		return "POST /hedwig/send/whatsapp"
+	case strings.HasPrefix(path, "/hedwig/deliveries/"):
+		return "GET /hedwig/deliveries/{delivery_id}"
+	case strings.HasPrefix(path, "/hedwig/"):
+		return "DELETE /hedwig/{owner}"
 	case path == "/webhooks/whatsapp":
 		return r.Method + " /webhooks/whatsapp"
 	case path == "/webhooks/evolution":
@@ -156,7 +156,7 @@ func RouteLabel(r *http.Request) string {
 func withObservability(next http.Handler, metrics *requestMetrics) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// This header is an internal middleware handoff, never trusted from clients.
-		r.Header.Del("X-Codegen-Internal-Service")
+		r.Header.Del("X-Hedwig-Internal-Service")
 		start := time.Now()
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
@@ -180,7 +180,7 @@ func withObservability(next http.Handler, metrics *requestMetrics) http.Handler 
 			route := RouteLabel(r)
 			service := serviceFromContext(r.Context())
 			if service == "" {
-				service = r.Header.Get("X-Codegen-Internal-Service")
+				service = r.Header.Get("X-Hedwig-Internal-Service")
 			}
 			if service == "" {
 				service = "unknown"
@@ -265,37 +265,37 @@ func (m *requestMetrics) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 		return a.result < b.result
 	})
 
-	_, _ = fmt.Fprintln(w, "# HELP codegen_http_requests_total Total HTTP requests handled.")
-	_, _ = fmt.Fprintln(w, "# TYPE codegen_http_requests_total counter")
-	_, _ = fmt.Fprintln(w, "# HELP codegen_http_request_duration_seconds_sum Cumulative HTTP request duration in seconds.")
-	_, _ = fmt.Fprintln(w, "# TYPE codegen_http_request_duration_seconds_sum counter")
-	_, _ = fmt.Fprintln(w, "# HELP codegen_http_request_duration_seconds_count Number of HTTP requests measured.")
-	_, _ = fmt.Fprintln(w, "# TYPE codegen_http_request_duration_seconds_count counter")
+	_, _ = fmt.Fprintln(w, "# HELP hedwig_http_requests_total Total HTTP requests handled.")
+	_, _ = fmt.Fprintln(w, "# TYPE hedwig_http_requests_total counter")
+	_, _ = fmt.Fprintln(w, "# HELP hedwig_http_request_duration_seconds_sum Cumulative HTTP request duration in seconds.")
+	_, _ = fmt.Fprintln(w, "# TYPE hedwig_http_request_duration_seconds_sum counter")
+	_, _ = fmt.Fprintln(w, "# HELP hedwig_http_request_duration_seconds_count Number of HTTP requests measured.")
+	_, _ = fmt.Fprintln(w, "# TYPE hedwig_http_request_duration_seconds_count counter")
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, key := range keys {
 		labels := fmt.Sprintf(`method=%s,route=%s,service=%s,status=%s`, strconv.Quote(key.method), strconv.Quote(key.route), strconv.Quote(key.service), strconv.Quote(strconv.Itoa(key.status)))
-		_, _ = fmt.Fprintf(w, "codegen_http_requests_total{%s} %d\n", labels, m.requests[key])
-		_, _ = fmt.Fprintf(w, "codegen_http_request_duration_seconds_sum{method=%s,route=%s,service=%s} %s\n", strconv.Quote(key.method), strconv.Quote(key.route), strconv.Quote(key.service), strconv.FormatFloat(m.durations[key], 'f', 6, 64))
-		_, _ = fmt.Fprintf(w, "codegen_http_request_duration_seconds_count{method=%s,route=%s,service=%s} %d\n", strconv.Quote(key.method), strconv.Quote(key.route), strconv.Quote(key.service), m.requests[key])
+		_, _ = fmt.Fprintf(w, "hedwig_http_requests_total{%s} %d\n", labels, m.requests[key])
+		_, _ = fmt.Fprintf(w, "hedwig_http_request_duration_seconds_sum{method=%s,route=%s,service=%s} %s\n", strconv.Quote(key.method), strconv.Quote(key.route), strconv.Quote(key.service), strconv.FormatFloat(m.durations[key], 'f', 6, 64))
+		_, _ = fmt.Fprintf(w, "hedwig_http_request_duration_seconds_count{method=%s,route=%s,service=%s} %d\n", strconv.Quote(key.method), strconv.Quote(key.route), strconv.Quote(key.service), m.requests[key])
 	}
-	_, _ = fmt.Fprintln(w, "# HELP codegen_deliveries_total Total code delivery attempts.")
-	_, _ = fmt.Fprintln(w, "# TYPE codegen_deliveries_total counter")
+	_, _ = fmt.Fprintln(w, "# HELP hedwig_deliveries_total Total code delivery attempts.")
+	_, _ = fmt.Fprintln(w, "# TYPE hedwig_deliveries_total counter")
 	for _, key := range deliveryKeys {
 		labels := fmt.Sprintf(`channel=%s,provider=%s,service=%s,result=%s`, strconv.Quote(key.channel), strconv.Quote(key.provider), strconv.Quote(key.service), strconv.Quote(key.result))
-		_, _ = fmt.Fprintf(w, "codegen_deliveries_total{%s} %d\n", labels, m.deliveries[key])
+		_, _ = fmt.Fprintf(w, "hedwig_deliveries_total{%s} %d\n", labels, m.deliveries[key])
 	}
-	_, _ = fmt.Fprintln(w, "# HELP codegen_delivery_status_total Total delivery status transitions.")
-	_, _ = fmt.Fprintln(w, "# TYPE codegen_delivery_status_total counter")
+	_, _ = fmt.Fprintln(w, "# HELP hedwig_delivery_status_total Total delivery status transitions.")
+	_, _ = fmt.Fprintln(w, "# TYPE hedwig_delivery_status_total counter")
 	for _, key := range statusKeys {
 		labels := fmt.Sprintf(`channel=%s,provider=%s,status=%s`, strconv.Quote(key.channel), strconv.Quote(key.provider), strconv.Quote(key.status))
-		_, _ = fmt.Fprintf(w, "codegen_delivery_status_total{%s} %d\n", labels, m.deliveryStatus[key])
+		_, _ = fmt.Fprintf(w, "hedwig_delivery_status_total{%s} %d\n", labels, m.deliveryStatus[key])
 	}
-	_, _ = fmt.Fprintln(w, "# HELP codegen_whatsapp_webhook_events_total Total WhatsApp webhook events processed.")
-	_, _ = fmt.Fprintln(w, "# TYPE codegen_whatsapp_webhook_events_total counter")
+	_, _ = fmt.Fprintln(w, "# HELP hedwig_whatsapp_webhook_events_total Total WhatsApp webhook events processed.")
+	_, _ = fmt.Fprintln(w, "# TYPE hedwig_whatsapp_webhook_events_total counter")
 	for _, key := range whKeys {
 		labels := fmt.Sprintf(`provider=%s,result=%s`, strconv.Quote(key.provider), strconv.Quote(key.result))
-		_, _ = fmt.Fprintf(w, "codegen_whatsapp_webhook_events_total{%s} %d\n", labels, m.waWebhook[key])
+		_, _ = fmt.Fprintf(w, "hedwig_whatsapp_webhook_events_total{%s} %d\n", labels, m.waWebhook[key])
 	}
 	if m.evoHealth != nil {
 		snap := m.evoHealth.Snapshot()
@@ -304,10 +304,10 @@ func (m *requestMetrics) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 			if snap.Open {
 				val = 1
 			}
-			_, _ = fmt.Fprintf(w, "# HELP codegen_evolution_connection_up Whether the Evolution API WhatsApp connection is open (1) or down (0).\n# TYPE codegen_evolution_connection_up gauge\ncodegen_evolution_connection_up %d\n", val)
+			_, _ = fmt.Fprintf(w, "# HELP hedwig_evolution_connection_up Whether the Evolution API WhatsApp connection is open (1) or down (0).\n# TYPE hedwig_evolution_connection_up gauge\nhedwig_evolution_connection_up %d\n", val)
 		}
 	} else if m.evoConnKnown.Load() {
-		_, _ = fmt.Fprintf(w, "# HELP codegen_evolution_connection_up Whether the Evolution API WhatsApp connection is open (1) or down (0).\n# TYPE codegen_evolution_connection_up gauge\ncodegen_evolution_connection_up %d\n", m.evoConnUp.Load())
+		_, _ = fmt.Fprintf(w, "# HELP hedwig_evolution_connection_up Whether the Evolution API WhatsApp connection is open (1) or down (0).\n# TYPE hedwig_evolution_connection_up gauge\nhedwig_evolution_connection_up %d\n", m.evoConnUp.Load())
 	}
-	_, _ = fmt.Fprintf(w, "# HELP codegen_http_requests_in_flight Number of non-scrape requests currently being handled.\n# TYPE codegen_http_requests_in_flight gauge\ncodegen_http_requests_in_flight %d\n", m.inFlight.Load())
+	_, _ = fmt.Fprintf(w, "# HELP hedwig_http_requests_in_flight Number of non-scrape requests currently being handled.\n# TYPE hedwig_http_requests_in_flight gauge\nhedwig_http_requests_in_flight %d\n", m.inFlight.Load())
 }

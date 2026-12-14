@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"codegen/internal/core"
+	"hedwig/internal/core"
 )
 
 // Live test against Meta's real WhatsApp Cloud API.

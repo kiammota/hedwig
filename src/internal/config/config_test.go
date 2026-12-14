@@ -142,56 +142,28 @@ func TestInvalidTOMLRejected(t *testing.T) {
 }
 
 func TestResolveConfigPathEnvOverride(t *testing.T) {
-	t.Setenv("HEDWIG_CONFIG", "")
-	t.Setenv("CODEGEN_CONFIG", "/tmp/custom-codegen.toml")
-	res, warnings, err := ResolveConfigPath()
-	if err != nil {
-		t.Fatalf("ResolveConfigPath error: %v", err)
-	}
-	if res.Path != "/tmp/custom-codegen.toml" || res.Source != "env" {
-		t.Fatalf("got %+v, want /tmp/custom-codegen.toml (env)", res)
-	}
-	if len(warnings) != 1 || warnings[0].OldName != "CODEGEN_CONFIG" || warnings[0].NewName != "HEDWIG_CONFIG" {
-		t.Fatalf("expected deprecation warning, got %+v", warnings)
-	}
-
 	t.Setenv("HEDWIG_CONFIG", "/tmp/custom-hedwig.toml")
-	res, warnings, err = ResolveConfigPath()
+	res, err := ResolveConfigPath()
 	if err != nil {
 		t.Fatalf("ResolveConfigPath error: %v", err)
 	}
-	if res.Path != "/tmp/custom-hedwig.toml" || len(warnings) != 0 {
-		t.Fatalf("HEDWIG_CONFIG must win without warning: %+v %+v", res, warnings)
+	if res.Path != "/tmp/custom-hedwig.toml" || res.Source != "env" {
+		t.Fatalf("got %+v, want /tmp/custom-hedwig.toml (env)", res)
 	}
 }
 
-func TestResolveConfigPathLegacyFallback(t *testing.T) {
+func TestResolveConfigPathDefault(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	t.Setenv("AppData", xdg)
 	t.Setenv("HEDWIG_CONFIG", "")
-	t.Setenv("CODEGEN_CONFIG", "")
 
-	// When neither exists, resolves to <UserConfigDir>/hedwig/hedwig.toml
-	res, _, err := ResolveConfigPath()
+	res, err := ResolveConfigPath()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.Source != "default" || !strings.HasSuffix(res.Path, filepath.Join("hedwig", "hedwig.toml")) {
 		t.Fatalf("unexpected default path: %+v", res)
-	}
-
-	// When only legacy codegen.toml exists, falls back to legacy without moving it.
-	legacy := filepath.Join(filepath.Dir(filepath.Dir(res.Path)), "codegen.toml")
-	if err := os.WriteFile(legacy, []byte("[limits]\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	res2, _, err := ResolveConfigPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res2.Source != "legacy" || res2.Path != legacy || res2.NewPath != res.Path {
-		t.Fatalf("expected legacy fallback, got %+v", res2)
 	}
 }
 

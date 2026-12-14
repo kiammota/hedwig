@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"codegen/internal/core"
+	"hedwig/internal/core"
 )
 
 // Config represents the contents of hedwig.toml.
@@ -61,49 +61,38 @@ func (c Config) Validate() error {
 
 // ResolvedPath describes a resolved file or directory path and its origin.
 type ResolvedPath struct {
-	Path    string
-	Source  string // "env", "default", "legacy"
-	NewPath string // populated when Source == "legacy"
+	Path   string
+	Source string // "env", "default", "flag"
 }
 
-// ResolveConfigPath resolves the TOML configuration path using HEDWIG_CONFIG (or deprecated CODEGEN_CONFIG),
-// falling back to <UserConfigDir>/hedwig/hedwig.toml or legacy <UserConfigDir>/codegen.toml if it exists.
-func ResolveConfigPath() (ResolvedPath, []EnvWarning, error) {
-	p, warnings := EnvWithAlias("HEDWIG_CONFIG", "CODEGEN_CONFIG")
-	if p = strings.TrimSpace(p); p != "" {
-		return ResolvedPath{Path: p, Source: "env"}, warnings, nil
+// ResolveConfigPath resolves the TOML configuration path using HEDWIG_CONFIG,
+// falling back to <UserConfigDir>/hedwig/hedwig.toml.
+func ResolveConfigPath() (ResolvedPath, error) {
+	if p := strings.TrimSpace(os.Getenv("HEDWIG_CONFIG")); p != "" {
+		return ResolvedPath{Path: p, Source: "env"}, nil
 	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
-		return ResolvedPath{}, warnings, fmt.Errorf("resolve user config dir: %w", err)
+		return ResolvedPath{}, fmt.Errorf("resolve user config dir: %w", err)
 	}
-	newPath := filepath.Join(dir, "hedwig", "hedwig.toml")
-	if _, err := os.Stat(newPath); err == nil {
-		return ResolvedPath{Path: newPath, Source: "default"}, warnings, nil
-	}
-	legacyPath := filepath.Join(dir, "codegen.toml")
-	if _, err := os.Stat(legacyPath); err == nil {
-		return ResolvedPath{Path: legacyPath, Source: "legacy", NewPath: newPath}, warnings, nil
-	}
-	return ResolvedPath{Path: newPath, Source: "default"}, warnings, nil
+	return ResolvedPath{Path: filepath.Join(dir, "hedwig", "hedwig.toml"), Source: "default"}, nil
 }
 
-// ResolveTemplatesDir resolves HEDWIG_TEMPLATES_DIR (or deprecated CODEGEN_TEMPLATES_DIR) or <UserConfigDir>/hedwig/templates.
+// ResolveTemplatesDir resolves HEDWIG_TEMPLATES_DIR or <UserConfigDir>/hedwig/templates.
 // If overrideFlag is non-empty, it takes precedence as "flag".
-func ResolveTemplatesDir(overrideFlag string) (res ResolvedPath, exists bool, warnings []EnvWarning, userDirErr error) {
+func ResolveTemplatesDir(overrideFlag string) (res ResolvedPath, exists bool, userDirErr error) {
 	if p := strings.TrimSpace(overrideFlag); p != "" {
-		return ResolvedPath{Path: p, Source: "flag"}, dirExists(p), nil, nil
+		return ResolvedPath{Path: p, Source: "flag"}, dirExists(p), nil
 	}
-	p, warnings := EnvWithAlias("HEDWIG_TEMPLATES_DIR", "CODEGEN_TEMPLATES_DIR")
-	if p = strings.TrimSpace(p); p != "" {
-		return ResolvedPath{Path: p, Source: "env"}, dirExists(p), warnings, nil
+	if p := strings.TrimSpace(os.Getenv("HEDWIG_TEMPLATES_DIR")); p != "" {
+		return ResolvedPath{Path: p, Source: "env"}, dirExists(p), nil
 	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
-		return ResolvedPath{Source: "default"}, false, warnings, fmt.Errorf("resolve user config dir: %w", err)
+		return ResolvedPath{Source: "default"}, false, fmt.Errorf("resolve user config dir: %w", err)
 	}
 	def := filepath.Join(dir, "hedwig", "templates")
-	return ResolvedPath{Path: def, Source: "default"}, dirExists(def), warnings, nil
+	return ResolvedPath{Path: def, Source: "default"}, dirExists(def), nil
 }
 
 func dirExists(path string) bool {

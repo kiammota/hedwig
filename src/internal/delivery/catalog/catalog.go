@@ -16,7 +16,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"codegen/internal/core"
+	"hedwig/internal/core"
 )
 
 const (

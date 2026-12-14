@@ -14,6 +14,10 @@
 .idea/
 .DS_Store
 
+# Operator service template files (keep example.yaml.dist tracked)
+/templates/*.yaml
+/templates/*.yml
+
 # TLS private keys and certificates for the Nginx edge
 /deploy/nginx/certs/*
 !/deploy/nginx/certs/.gitkeep

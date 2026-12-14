@@ -1,0 +1,34 @@
+services:
+  fakegraph:
+    image: golang:1.26-alpine
+    container_name: hedwig-fakegraph
+    restart: unless-stopped
+    working_dir: /src
+    ports:
+      - "127.0.0.1:8088:8088"
+    environment:
+      GOCACHE: /tmp/gocache
+      FAKEGRAPH_ADDR: ":8088"
+      FAKEGRAPH_ACCESS_TOKEN: "dev-fake-token"
+      FAKEGRAPH_APP_SECRET: "dev-fake-app-secret"
+      FAKEGRAPH_WEBHOOK_URL: "http://hedwig-api:3060/webhooks/whatsapp"
+    volumes:
+      - ./src:/src:ro
+    command: ["go", "run", "./tools/fakegraph"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8088/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  hedwig-api:
+    environment:
+      HEDWIG_WHATSAPP_ACCESS_TOKEN: "dev-fake-token"
+      HEDWIG_WHATSAPP_PHONE_NUMBER_ID: "100000000000001"
+      HEDWIG_WHATSAPP_WABA_ID: "200000000000002"
+      HEDWIG_WHATSAPP_APP_SECRET: "dev-fake-app-secret"
+      HEDWIG_WHATSAPP_WEBHOOK_VERIFY_TOKEN: "dev-verify-token"
+      HEDWIG_WHATSAPP_API_BASE_URL: "http://fakegraph:8088"
+    depends_on:
+      fakegraph:
+        condition: service_healthy

@@ -1,11 +1,11 @@
 openapi: 3.1.0
 info:
-  title: Codegen API
-  version: 2.0.0
+  title: Hedwig API
+  version: 2.1.0
   description: >-
-    Serviço multi-service para geração, armazenamento temporário e validação de códigos
-    numéricos de uso único. O serviço consumidor é determinado pela API key autenticada;
-    owner identifica a entidade dentro desse serviço.
+    Serviço multi-service para geração, armazenamento temporário, entrega (e-mail e WhatsApp)
+    e validação de códigos numéricos de uso único. O serviço consumidor é determinado pela
+    API key autenticada; owner identifica a entidade dentro desse serviço.
 servers:
   - url: http://localhost:3060
 security: []
@@ -65,6 +65,86 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/InternalError' }
+  /codegen/send/email:
+    post:
+      operationId: sendEmailCode
+      summary: Gera e envia um código de verificação por e-mail via SMTP
+      security:
+        - serviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SendEmailRequest' }
+      responses:
+        '200':
+          description: Mensagem aceita pelo servidor SMTP (não retorna o código)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SendEmailResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502':
+          description: Falha no servidor SMTP
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /codegen/send/whatsapp:
+    post:
+      operationId: sendWhatsAppCode
+      summary: Gera e envia um código de verificação via WhatsApp Cloud API (template de autenticação copy-code)
+      security:
+        - serviceBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SendWhatsAppRequest' }
+      responses:
+        '200':
+          description: Mensagem aceita pela Meta Graph API (não retorna o código)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SendWhatsAppResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: Destinatário não alcançável no WhatsApp
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502':
+          description: Falha ou rejeição da Meta Graph API
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /codegen/deliveries/{delivery_id}:
+    get:
+      operationId: getDelivery
+      summary: Consulta o estado de uma entrega de código do serviço autenticado
+      security:
+        - serviceBearer: []
+      parameters:
+        - name: delivery_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Estado da entrega
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryRecord' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /codegen/validate:
     post:
       operationId: validateCode
@@ -101,6 +181,57 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { description: Código não encontrado nesse serviço }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /webhooks/whatsapp:
+    get:
+      operationId: verifyWhatsAppWebhook
+      summary: Validação de assinatura do webhook da Meta (hub.challenge)
+      parameters:
+        - name: hub.mode
+          in: query
+          required: true
+          schema: { type: string }
+        - name: hub.verify_token
+          in: query
+          required: true
+          schema: { type: string }
+        - name: hub.challenge
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Challenge ecoado em texto puro
+          content:
+            text/plain:
+              schema: { type: string }
+        '403': { description: Verify token inválido }
+        '404': { description: Webhooks não configurados }
+    post:
+      operationId: receiveWhatsAppWebhook
+      summary: Recebe atualizações de status e eventos de botão da Meta Cloud API
+      parameters:
+        - name: X-Hub-Signature-256
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: Evento processado ou ignorado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Webhooks não configurados }
+        '413': { description: Corpo excede 3 MiB }
         '503': { $ref: '#/components/responses/Unavailable' }
   /admin/services:
     get:
@@ -208,7 +339,7 @@ components:
     adminBearer:
       type: http
       scheme: bearer
-      bearerFormat: CODEGEN_ADMIN_TOKEN
+      bearerFormat: HEDWIG_ADMIN_TOKEN
       description: Credencial administrativa separada das API keys de serviço.
   schemas:
     Error:
@@ -216,6 +347,12 @@ components:
       required: [error]
       properties:
         error: { type: string }
+    RateLimitError:
+      type: object
+      required: [error, retry_after_seconds]
+      properties:
+        error: { type: string }
+        retry_after_seconds: { type: integer, minimum: 1 }
     Health:
       type: object
       required: [status]
@@ -248,6 +385,67 @@ components:
         service: { type: string }
         owner: { type: string }
         code: { type: string }
+        expires_at: { type: string, format: date-time }
+    SendEmailRequest:
+      type: object
+      additionalProperties: false
+      required: [owner, to, digits, template]
+      properties:
+        owner: { type: string, minLength: 1, maxLength: 4096 }
+        to: { type: string, format: email }
+        digits: { type: integer, minimum: 6, maximum: 128 }
+        expiration_seconds: { type: integer, minimum: 1, maximum: 2592000 }
+        template: { type: string }
+        locale: { type: string }
+        variables:
+          type: object
+          additionalProperties: { type: string }
+    SendEmailResponse:
+      type: object
+      required: [service, owner, channel, sent, expires_at]
+      properties:
+        service: { type: string }
+        owner: { type: string }
+        channel: { type: string, enum: [email] }
+        sent: { type: boolean }
+        expires_at: { type: string, format: date-time }
+    SendWhatsAppRequest:
+      type: object
+      additionalProperties: false
+      required: [owner, to, digits, template]
+      properties:
+        owner: { type: string, minLength: 1, maxLength: 4096 }
+        to: { type: string, pattern: '^\+[1-9][0-9]{1,14}$', description: 'Número E.164 (ex.: +5511999990001)' }
+        digits: { type: integer, minimum: 6, maximum: 15 }
+        expiration_seconds: { type: integer, minimum: 1, maximum: 2592000 }
+        template: { type: string }
+        locale: { type: string }
+    SendWhatsAppResponse:
+      type: object
+      required: [service, owner, channel, delivery_id, sent, status, expires_at]
+      properties:
+        service: { type: string }
+        owner: { type: string }
+        channel: { type: string, enum: [whatsapp] }
+        delivery_id: { type: string }
+        sent: { type: boolean }
+        status: { type: string, enum: [accepted] }
+        expires_at: { type: string, format: date-time }
+    DeliveryRecord:
+      type: object
+      required: [id, service, owner, channel, template, locale, recipient_masked, status, created_at, updated_at, expires_at]
+      properties:
+        id: { type: string }
+        service: { type: string }
+        owner: { type: string }
+        channel: { type: string, enum: [whatsapp, email] }
+        template: { type: string }
+        locale: { type: string }
+        recipient_masked: { type: string }
+        status: { type: string, enum: [pending, accepted, sent, delivered, read, failed, reported] }
+        error_code: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
     ValidateCodeRequest:
       type: object
@@ -297,13 +495,26 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Recurso não encontrado
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RateLimited:
+      description: Limite de envio excedido
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RateLimitError' }
     InternalError:
       description: Falha interna
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     Unavailable:
-      description: Armazenamento indisponível
+      description: Armazenamento ou canal indisponível
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }

@@ -35,7 +35,7 @@ jobs:
           openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 2 \
             -keyout "$RUNNER_TEMP/mongo-tls/ca.key" \
             -out "$RUNNER_TEMP/mongo-tls/ca.crt" \
-            -subj "/CN=Codegen CI MongoDB CA" \
+            -subj "/CN=Hedwig CI MongoDB CA" \
             -addext "basicConstraints=critical,CA:TRUE" \
             -addext "keyUsage=critical,keyCertSign,cRLSign"
 
@@ -65,9 +65,9 @@ jobs:
           rm -f "$RUNNER_TEMP/mongo-tls/ca.key" "$RUNNER_TEMP/mongo-tls/server.csr" "$RUNNER_TEMP/mongo-tls/server.ext"
 
           # Make the Go driver verify MongoDB's certificate against this CA.
-          echo "CODEGEN_TEST_MONGODB_URI=mongodb://localhost:27017/?directConnection=true&tls=true&tlsCAFile=$RUNNER_TEMP/mongo-tls/ca.crt" >> "$GITHUB_ENV"
+          echo "HEDWIG_TEST_MONGODB_URI=mongodb://localhost:27017/?directConnection=true&tls=true&tlsCAFile=$RUNNER_TEMP/mongo-tls/ca.crt" >> "$GITHUB_ENV"
 
-          docker run -d --name codegen-ci-mongodb -p 27017:27017 \
+          docker run -d --name hedwig-ci-mongodb -p 27017:27017 \
             -v "$RUNNER_TEMP/mongo-tls:/tls:ro" mongo:8.0 \
             mongod --bind_ip_all --tlsMode requireTLS \
             --tlsCertificateKeyFile /tls/server.pem \
@@ -75,14 +75,14 @@ jobs:
             --tlsAllowConnectionsWithoutCertificates
 
           for attempt in $(seq 1 30); do
-            if docker exec codegen-ci-mongodb mongosh --quiet --tls \
+            if docker exec hedwig-ci-mongodb mongosh --quiet --tls \
               --tlsCAFile /tls/ca.crt --host localhost:27017 \
               --eval 'db.adminCommand("ping").ok' >/dev/null 2>&1; then
               exit 0
             fi
             sleep 2
           done
-          docker logs codegen-ci-mongodb
+          docker logs hedwig-ci-mongodb
           exit 1
 
       - name: Download dependencies
@@ -100,14 +100,16 @@ jobs:
       - name: Validate Docker Compose configuration
         run: |
           cat > .env <<'EOF'
-          CODEGEN_ADMIN_TOKEN=ci-admin-token-012345678901234567890123456789
+          HEDWIG_ADMIN_TOKEN=ci-admin-token-012345678901234567890123456789
           MONGO_ROOT_USERNAME=ci-root
           MONGO_ROOT_PASSWORD=ci-root-password
-          CODEGEN_MONGO_USER=ci-app
-          CODEGEN_MONGO_PASSWORD=ci-app-password
+          HEDWIG_MONGO_USER=ci-app
+          HEDWIG_MONGO_PASSWORD=ci-app-password
           EOF
           docker compose config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.dev.yml config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.notls.yml config --quiet
 
       - name: Build Compose services
         run: |
-          docker compose build codegen-api
+          docker compose build hedwig-api

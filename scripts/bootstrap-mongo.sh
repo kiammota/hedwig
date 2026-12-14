@@ -1,5 +1,5 @@
 #!/bin/sh
-# Provision the MongoDB users required by Codegen API.
+# Provision the MongoDB users required by Hedwig API.
 # This script runs in the MongoDB network namespace so localhost exception
 # can be used to create the first administrative user on a fresh data volume.
 set -eu
@@ -9,6 +9,7 @@ set -eu
 : "${CODEGEN_MONGO_USER:?CODEGEN_MONGO_USER must be set}"
 : "${CODEGEN_MONGO_PASSWORD:?CODEGEN_MONGO_PASSWORD must be set}"
 
+MONGO_TLS=${MONGO_TLS:-true}
 CA_FILE=${MONGO_TLS_CA_FILE:-/certs/ca.pem}
 MONGO_HOST=${MONGO_HOST:-localhost}
 MONGO_PORT=${MONGO_PORT:-27017}
@@ -24,16 +25,23 @@ fail() {
 }
 
 command -v mongosh >/dev/null 2>&1 || fail "mongosh is not installed."
-[ -r "$CA_FILE" ] || fail "MongoDB CA certificate not found or unreadable: $CA_FILE"
 
-mongosh_tls() {
-  mongosh --quiet --tls --tlsCAFile "$CA_FILE" --host "$MONGO_ADDRESS" "$@"
-}
+if [ "$MONGO_TLS" = "true" ]; then
+  [ -r "$CA_FILE" ] || fail "MongoDB CA certificate not found or unreadable: $CA_FILE"
+  mongosh_conn() {
+    mongosh --quiet --tls --tlsCAFile "$CA_FILE" --host "$MONGO_ADDRESS" "$@"
+  }
+  log "Waiting for MongoDB to accept TLS connections..."
+else
+  mongosh_conn() {
+    mongosh --quiet --host "$MONGO_ADDRESS" "$@"
+  }
+  log "Waiting for MongoDB to accept connections (TLS disabled)..."
+fi
 
-log "Waiting for MongoDB to accept TLS connections..."
 attempt=0
-while ! mongosh_tls --eval 'db.adminCommand({ ping: 1 }).ok' >/dev/null 2>&1 \
-  && ! mongosh_tls \
+while ! mongosh_conn --eval 'db.adminCommand({ ping: 1 }).ok' >/dev/null 2>&1 \
+  && ! mongosh_conn \
     --username "$MONGO_ROOT_USERNAME" \
     --password "$MONGO_ROOT_PASSWORD" \
     --authenticationDatabase admin \
@@ -43,7 +51,7 @@ while ! mongosh_tls --eval 'db.adminCommand({ ping: 1 }).ok' >/dev/null 2>&1 \
   sleep 2
 done
 
-if mongosh_tls \
+if mongosh_conn \
   --username "$MONGO_ROOT_USERNAME" \
   --password "$MONGO_ROOT_PASSWORD" \
   --authenticationDatabase admin \
@@ -51,7 +59,7 @@ if mongosh_tls \
   log "The configured MongoDB administrator already exists and authenticated successfully."
 else
   log "No working administrator credentials were found; attempting first-user creation."
-  mongosh_tls --eval '
+  mongosh_conn --eval '
     const admin = db.getSiblingDB("admin");
     admin.createUser({
       user: process.env.MONGO_ROOT_USERNAME,
@@ -62,8 +70,8 @@ else
   log "Created the initial MongoDB administrator."
 fi
 
-log "Ensuring the Codegen application user exists with the required permissions..."
-mongosh_tls \
+log "Ensuring the Hedwig application user exists with the required permissions..."
+mongosh_conn \
   --username "$MONGO_ROOT_USERNAME" \
   --password "$MONGO_ROOT_PASSWORD" \
   --authenticationDatabase admin \
@@ -80,8 +88,8 @@ mongosh_tls \
     }
   '
 
-log "Verifying the Codegen application credentials..."
-mongosh_tls \
+log "Verifying the Hedwig application credentials..."
+mongosh_conn \
   --username "$CODEGEN_MONGO_USER" \
   --password "$CODEGEN_MONGO_PASSWORD" \
   --authenticationDatabase codegen-codes \

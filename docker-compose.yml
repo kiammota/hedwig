@@ -1,3 +1,5 @@
+name: codegen-api
+
 services:
   mongo-tls-init:
     image: alpine:3.22
@@ -10,22 +12,25 @@ services:
 
   mongodb:
     image: mongo:8.0
-    container_name: codegen-mongodb
+    container_name: hedwig-mongodb
     restart: unless-stopped
-    command:
-      - mongod
-      - --auth
-      - --bind_ip_all
-      - --tlsMode
-      - requireTLS
-      - --tlsCertificateKeyFile
-      - /run/mongodb-tls/server.pem
-      - --tlsCAFile
-      - /run/mongodb-ca/ca.pem
-      - --tlsAllowConnectionsWithoutCertificates
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        if [ "$${HEDWIG_MONGO_TLS:-true}" = "false" ]; then
+          exec docker-entrypoint.sh mongod --auth --bind_ip_all;
+        else
+          exec docker-entrypoint.sh mongod --auth --bind_ip_all
+            --tlsMode requireTLS
+            --tlsCertificateKeyFile /run/mongodb-tls/server.pem
+            --tlsCAFile /run/mongodb-ca/ca.pem
+            --tlsAllowConnectionsWithoutCertificates;
+        fi
     environment:
       CODEGEN_MONGO_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME in .env}
       CODEGEN_MONGO_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}
+      HEDWIG_MONGO_TLS: ${HEDWIG_MONGO_TLS:-true}
     volumes:
       - mongodb_data:/data/db
       - mongo_tls_server:/run/mongodb-tls:ro
@@ -37,11 +42,18 @@ services:
       test:
         - CMD-SHELL
         - >-
-          mongosh --quiet --tls --tlsCAFile /run/mongodb-ca/ca.pem
-          --host localhost:27017
-          --username "$${CODEGEN_MONGO_ROOT_USERNAME}"
-          --password "$${CODEGEN_MONGO_ROOT_PASSWORD}"
-          --authenticationDatabase admin --eval "db.adminCommand('ping').ok"
+          if [ "$${HEDWIG_MONGO_TLS:-true}" = "false" ]; then
+            mongosh --quiet --host localhost:27017
+              --username "$${CODEGEN_MONGO_ROOT_USERNAME}"
+              --password "$${CODEGEN_MONGO_ROOT_PASSWORD}"
+              --authenticationDatabase admin --eval "db.adminCommand('ping').ok";
+          else
+            mongosh --quiet --tls --tlsCAFile /run/mongodb-ca/ca.pem
+              --host localhost:27017
+              --username "$${CODEGEN_MONGO_ROOT_USERNAME}"
+              --password "$${CODEGEN_MONGO_ROOT_PASSWORD}"
+              --authenticationDatabase admin --eval "db.adminCommand('ping').ok";
+          fi
       interval: 5s
       timeout: 5s
       retries: 30
@@ -53,8 +65,9 @@ services:
     environment:
       MONGO_ROOT_USERNAME: ${MONGO_ROOT_USERNAME:?Set MONGO_ROOT_USERNAME in .env}
       MONGO_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?Set MONGO_ROOT_PASSWORD in .env}
-      CODEGEN_MONGO_USER: ${CODEGEN_MONGO_USER:?Set CODEGEN_MONGO_USER in .env}
-      CODEGEN_MONGO_PASSWORD: ${CODEGEN_MONGO_PASSWORD:?Set CODEGEN_MONGO_PASSWORD in .env}
+      CODEGEN_MONGO_USER: ${HEDWIG_MONGO_USER:-${CODEGEN_MONGO_USER:?Set HEDWIG_MONGO_USER in .env}}
+      CODEGEN_MONGO_PASSWORD: ${HEDWIG_MONGO_PASSWORD:-${CODEGEN_MONGO_PASSWORD:?Set HEDWIG_MONGO_PASSWORD in .env}}
+      MONGO_TLS: ${HEDWIG_MONGO_TLS:-true}
     volumes:
       - mongo_tls_ca:/certs:ro
       - ./scripts/bootstrap-mongo.sh:/scripts/bootstrap-mongo.sh:ro
@@ -63,19 +76,26 @@ services:
         condition: service_started
     entrypoint: ["/bin/sh", "/scripts/bootstrap-mongo.sh"]
 
-  codegen-api:
+  hedwig-api:
     build: .
-    image: codegen-api:latest
-    container_name: codegen-api
+    image: hedwig:latest
+    container_name: hedwig-api
     restart: unless-stopped
     ports:
       - "127.0.0.1:3060:3060"
     environment:
-      CODEGEN_ADDR: "${CODEGEN_ADDR:-:3060}"
-      CODEGEN_ADMIN_TOKEN: ${CODEGEN_ADMIN_TOKEN:?Set CODEGEN_ADMIN_TOKEN in .env}
-      MONGODB_URI: "mongodb://${CODEGEN_MONGO_USER:?Set CODEGEN_MONGO_USER in .env}:${CODEGEN_MONGO_PASSWORD:?Set CODEGEN_MONGO_PASSWORD in .env}@mongodb:27017/codegen-codes?authSource=codegen-codes&tls=true&tlsCAFile=/run/mongodb-ca/ca.pem&serverSelectionTimeoutMS=5000"
+      HEDWIG_ADDR: "${HEDWIG_ADDR:-${CODEGEN_ADDR:-:3060}}"
+      HEDWIG_ADMIN_TOKEN: ${HEDWIG_ADMIN_TOKEN:-${CODEGEN_ADMIN_TOKEN:?Set HEDWIG_ADMIN_TOKEN in .env}}
+      MONGODB_URI: "${MONGODB_URI:-mongodb://${HEDWIG_MONGO_USER:-${CODEGEN_MONGO_USER:?Set HEDWIG_MONGO_USER in .env}}:${HEDWIG_MONGO_PASSWORD:-${CODEGEN_MONGO_PASSWORD:?Set HEDWIG_MONGO_PASSWORD in .env}}@mongodb:27017/codegen-codes?authSource=codegen-codes&tls=true&tlsCAFile=/run/mongodb-ca/ca.pem&serverSelectionTimeoutMS=5000}"
+      HEDWIG_WHATSAPP_ACCESS_TOKEN: "${HEDWIG_WHATSAPP_ACCESS_TOKEN:-}"
+      HEDWIG_WHATSAPP_PHONE_NUMBER_ID: "${HEDWIG_WHATSAPP_PHONE_NUMBER_ID:-}"
+      HEDWIG_WHATSAPP_WABA_ID: "${HEDWIG_WHATSAPP_WABA_ID:-}"
+      HEDWIG_WHATSAPP_APP_SECRET: "${HEDWIG_WHATSAPP_APP_SECRET:-}"
+      HEDWIG_WHATSAPP_WEBHOOK_VERIFY_TOKEN: "${HEDWIG_WHATSAPP_WEBHOOK_VERIFY_TOKEN:-}"
+      HEDWIG_WHATSAPP_API_VERSION: "${HEDWIG_WHATSAPP_API_VERSION:-}"
     volumes:
       - codegen_config:/home/appuser/.config
+      - ./templates:/etc/hedwig/templates:ro
       - mongo_tls_ca:/run/mongodb-ca:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3060/codegen"]
@@ -89,7 +109,7 @@ services:
 
   edge:
     image: nginx:1.28-alpine
-    container_name: codegen-edge
+    container_name: hedwig-edge
     restart: unless-stopped
     profiles: ["edge"]
     ports:
@@ -99,7 +119,7 @@ services:
       - ./deploy/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
       - ./deploy/nginx/certs:/etc/nginx/certs:ro
     depends_on:
-      codegen-api:
+      hedwig-api:
         condition: service_healthy
 
 volumes:

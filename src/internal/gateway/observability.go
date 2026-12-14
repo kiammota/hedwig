@@ -1,4 +1,4 @@
-package main
+package gateway
 
 import (
 	"fmt"
@@ -25,25 +25,46 @@ type deliveryMetricKey struct {
 	result  string
 }
 
+type deliveryStatusMetricKey struct {
+	channel string
+	status  string
+}
+
 type requestMetrics struct {
-	mu         sync.Mutex
-	requests   map[metricKey]uint64
-	durations  map[metricKey]float64
-	deliveries map[deliveryMetricKey]uint64
-	inFlight   atomic.Int64
+	mu             sync.Mutex
+	requests       map[metricKey]uint64
+	durations      map[metricKey]float64
+	deliveries     map[deliveryMetricKey]uint64
+	deliveryStatus map[deliveryStatusMetricKey]uint64
+	waWebhook      map[string]uint64
+	inFlight       atomic.Int64
 }
 
 func newRequestMetrics() *requestMetrics {
 	return &requestMetrics{
-		requests:   make(map[metricKey]uint64),
-		durations:  make(map[metricKey]float64),
-		deliveries: make(map[deliveryMetricKey]uint64),
+		requests:       make(map[metricKey]uint64),
+		durations:      make(map[metricKey]float64),
+		deliveries:     make(map[deliveryMetricKey]uint64),
+		deliveryStatus: make(map[deliveryStatusMetricKey]uint64),
+		waWebhook:      make(map[string]uint64),
 	}
 }
 
 func (m *requestMetrics) recordDelivery(channel, service, result string) {
 	m.mu.Lock()
 	m.deliveries[deliveryMetricKey{channel: channel, service: service, result: result}]++
+	m.mu.Unlock()
+}
+
+func (m *requestMetrics) recordDeliveryStatus(channel, status string) {
+	m.mu.Lock()
+	m.deliveryStatus[deliveryStatusMetricKey{channel: channel, status: status}]++
+	m.mu.Unlock()
+}
+
+func (m *requestMetrics) recordWhatsAppWebhookEvent(result string) {
+	m.mu.Lock()
+	m.waWebhook[result]++
 	m.mu.Unlock()
 }
 
@@ -67,7 +88,8 @@ func (r *statusRecorder) Write(p []byte) (int, error) {
 	return r.ResponseWriter.Write(p)
 }
 
-func routeLabel(r *http.Request) string {
+// RouteLabel returns a low-cardinality route label for HTTP metrics and logs.
+func RouteLabel(r *http.Request) string {
 	if r.Pattern != "" {
 		return r.Pattern
 	}
@@ -81,8 +103,14 @@ func routeLabel(r *http.Request) string {
 		return "POST /codegen/validate"
 	case path == "/codegen/send/email":
 		return "POST /codegen/send/email"
+	case path == "/codegen/send/whatsapp":
+		return "POST /codegen/send/whatsapp"
+	case strings.HasPrefix(path, "/codegen/deliveries/"):
+		return "GET /codegen/deliveries/{delivery_id}"
 	case strings.HasPrefix(path, "/codegen/"):
 		return "DELETE /codegen/{owner}"
+	case path == "/webhooks/whatsapp":
+		return r.Method + " /webhooks/whatsapp"
 	case path == "/admin/services":
 		return r.Method + " /admin/services"
 	case strings.Contains(path, "/rotate-key"):
@@ -111,7 +139,7 @@ func withObservability(next http.Handler, metrics *requestMetrics) http.Handler 
 		rec := &statusRecorder{ResponseWriter: w}
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				slog.Error("http panic recovered", "panic", fmt.Sprint(recovered), "method", r.Method, "route", routeLabel(r))
+				slog.Error("http panic recovered", "panic", fmt.Sprint(recovered), "method", r.Method, "route", RouteLabel(r))
 				if rec.status == 0 {
 					writeError(rec, http.StatusInternalServerError, "internal server error")
 				}
@@ -120,7 +148,7 @@ func withObservability(next http.Handler, metrics *requestMetrics) http.Handler 
 			if status == 0 {
 				status = http.StatusOK
 			}
-			route := routeLabel(r)
+			route := RouteLabel(r)
 			service := serviceFromContext(r.Context())
 			if service == "" {
 				service = r.Header.Get("X-Codegen-Internal-Service")
@@ -142,7 +170,7 @@ func withObservability(next http.Handler, metrics *requestMetrics) http.Handler 
 	})
 }
 
-func (m *requestMetrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (m *requestMetrics) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	m.mu.Lock()
@@ -153,6 +181,14 @@ func (m *requestMetrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	deliveryKeys := make([]deliveryMetricKey, 0, len(m.deliveries))
 	for key := range m.deliveries {
 		deliveryKeys = append(deliveryKeys, key)
+	}
+	statusKeys := make([]deliveryStatusMetricKey, 0, len(m.deliveryStatus))
+	for key := range m.deliveryStatus {
+		statusKeys = append(statusKeys, key)
+	}
+	whKeys := make([]string, 0, len(m.waWebhook))
+	for key := range m.waWebhook {
+		whKeys = append(whKeys, key)
 	}
 	m.mu.Unlock()
 
@@ -179,6 +215,14 @@ func (m *requestMetrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return a.result < b.result
 	})
+	sort.Slice(statusKeys, func(i, j int) bool {
+		a, b := statusKeys[i], statusKeys[j]
+		if a.channel != b.channel {
+			return a.channel < b.channel
+		}
+		return a.status < b.status
+	})
+	sort.Strings(whKeys)
 
 	_, _ = fmt.Fprintln(w, "# HELP codegen_http_requests_total Total HTTP requests handled.")
 	_, _ = fmt.Fprintln(w, "# TYPE codegen_http_requests_total counter")
@@ -199,6 +243,17 @@ func (m *requestMetrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for _, key := range deliveryKeys {
 		labels := fmt.Sprintf(`channel=%s,service=%s,result=%s`, strconv.Quote(key.channel), strconv.Quote(key.service), strconv.Quote(key.result))
 		_, _ = fmt.Fprintf(w, "codegen_deliveries_total{%s} %d\n", labels, m.deliveries[key])
+	}
+	_, _ = fmt.Fprintln(w, "# HELP codegen_delivery_status_total Total delivery status transitions.")
+	_, _ = fmt.Fprintln(w, "# TYPE codegen_delivery_status_total counter")
+	for _, key := range statusKeys {
+		labels := fmt.Sprintf(`channel=%s,status=%s`, strconv.Quote(key.channel), strconv.Quote(key.status))
+		_, _ = fmt.Fprintf(w, "codegen_delivery_status_total{%s} %d\n", labels, m.deliveryStatus[key])
+	}
+	_, _ = fmt.Fprintln(w, "# HELP codegen_whatsapp_webhook_events_total Total WhatsApp webhook events processed.")
+	_, _ = fmt.Fprintln(w, "# TYPE codegen_whatsapp_webhook_events_total counter")
+	for _, res := range whKeys {
+		_, _ = fmt.Fprintf(w, "codegen_whatsapp_webhook_events_total{result=%s} %d\n", strconv.Quote(res), m.waWebhook[res])
 	}
 	_, _ = fmt.Fprintf(w, "# HELP codegen_http_requests_in_flight Number of non-scrape requests currently being handled.\n# TYPE codegen_http_requests_in_flight gauge\ncodegen_http_requests_in_flight %d\n", m.inFlight.Load())
 }

@@ -1,0 +1,16 @@
+meta {
+  name: Get delivery status
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/codegen/deliveries/{{lastDeliveryId}}
+  body: none
+  auth: inherit
+}
+
+assert {
+  res.status: eq 200
+  res.body.channel: eq "whatsapp"
+}

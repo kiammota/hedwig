@@ -13,6 +13,13 @@ import (
 
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+
+	"codegen/internal/config"
+	"codegen/internal/delivery/catalog"
+	"codegen/internal/delivery/email"
+	"codegen/internal/delivery/whatsapp"
+	"codegen/internal/gateway"
+	mongostore "codegen/internal/store/mongo"
 )
 
 func main() {
@@ -27,62 +34,159 @@ func main() {
 		return
 	}
 
+	args := os.Args[1:]
+	if len(args) > 0 && args[0] == "serve" {
+		args = args[1:]
+	}
+	if len(args) > 0 {
+		slog.Error("unknown command or argument", "arg", args[0])
+		os.Exit(1)
+	}
+
 	if err := run(); err != nil {
 		slog.Error("application stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
+func logEnvWarnings(warnings []config.EnvWarning) {
+	seen := make(map[string]struct{}, len(warnings))
+	for _, w := range warnings {
+		if _, ok := seen[w.OldName]; ok {
+			continue
+		}
+		seen[w.OldName] = struct{}{}
+		slog.Warn("deprecated environment variable used", "old", w.OldName, "replacement", w.NewName)
+	}
+}
+
 func run() error {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
-	cfgPath, err := resolveConfigPath()
+
+	cfgPathRes, cfgWarnings, err := config.ResolveConfigPath()
+	logEnvWarnings(cfgWarnings)
 	if err != nil {
 		return err
 	}
-	cfg, created, err := loadOrCreateConfig(cfgPath)
+	if cfgPathRes.Source == "legacy" {
+		slog.Warn("using legacy configuration file; migrate to the new path when ready",
+			"legacy_path", cfgPathRes.Path,
+			"new_path", cfgPathRes.NewPath,
+		)
+	}
+	cfg, created, err := config.LoadOrCreate(cfgPathRes.Path)
 	if err != nil {
 		return err
 	}
 	if created {
-		slog.Info("generated default configuration", "path", cfgPath)
+		slog.Info("generated default configuration", "path", cfgPathRes.Path, "source", cfgPathRes.Source)
 	} else {
-		slog.Info("loaded configuration", "path", cfgPath)
+		slog.Info("loaded configuration", "path", cfgPathRes.Path, "source", cfgPathRes.Source)
 	}
 
-	templatesDir := os.Getenv("CODEGEN_TEMPLATES_DIR")
-	templates, err := loadTemplatesDir(templatesDir)
+	waCfg, err := config.LoadWhatsAppFromEnv()
 	if err != nil {
-		return fmt.Errorf("load templates: %w", err)
-	}
-	if templates != nil {
-		st := templates.stats()
-		slog.Info("loaded email templates", "dir", templatesDir, "services", st.Services, "templates", st.Templates, "locales", st.Locales)
+		return fmt.Errorf("configure WhatsApp: %w", err)
 	}
 
-	smtpCfg, err := loadSMTPConfigFromEnv()
+	tmplRes, tmplExists, tmplWarnings, userDirErr := config.ResolveTemplatesDir("")
+	logEnvWarnings(tmplWarnings)
+	if tmplRes.Source == "env" && !tmplExists {
+		return fmt.Errorf("templates directory %q (from env) does not exist", tmplRes.Path)
+	}
+	if userDirErr != nil && waCfg.SendingEnabled() {
+		return fmt.Errorf("cannot resolve templates directory (%w); set HEDWIG_TEMPLATES_DIR", userDirErr)
+	}
+
+	var templates *catalog.Catalog
+	if tmplExists {
+		templates, err = catalog.LoadDir(tmplRes.Path)
+		if err != nil {
+			return fmt.Errorf("load templates: %w", err)
+		}
+		st := templates.Stats()
+		slog.Info("loaded templates",
+			"dir", tmplRes.Path,
+			"source", tmplRes.Source,
+			"services", st.Services,
+			"templates", st.Templates,
+			"locales", st.Locales,
+		)
+	} else if tmplRes.Path != "" {
+		slog.Info("templates directory not present; continuing without templates", "dir", tmplRes.Path, "source", tmplRes.Source)
+	}
+
+	var opts []gateway.Option
+	if templates != nil {
+		opts = append(opts, gateway.WithTemplates(templates))
+	}
+
+	smtpCfg, smtpWarnings, err := config.LoadSMTPFromEnv()
+	logEnvWarnings(smtpWarnings)
 	if err != nil {
 		return fmt.Errorf("configure SMTP: %w", err)
 	}
-	var sender Sender
 	if smtpCfg == nil {
 		slog.Info("email delivery disabled")
 	} else {
-		s, err := newSMTPSender(smtpCfg)
+		s, err := email.NewSMTSender(&email.Config{
+			Host:        smtpCfg.Host,
+			Port:        smtpCfg.Port,
+			Security:    smtpCfg.Security,
+			Username:    smtpCfg.Username,
+			Password:    smtpCfg.Password,
+			FromAddress: smtpCfg.FromAddress,
+			Timeout:     smtpCfg.Timeout,
+		})
 		if err != nil {
 			return fmt.Errorf("initialize SMTP sender: %w", err)
 		}
-		sender = s
+		opts = append(opts, gateway.WithEmailSender(s))
 		slog.Info("email delivery enabled", "host", smtpCfg.Host, "port", smtpCfg.Port, "security", smtpCfg.Security, "timeout", smtpCfg.Timeout.String())
 	}
 
-	addr := env("CODEGEN_ADDR", ":3060")
+	if !waCfg.SendingEnabled() {
+		slog.Info("whatsapp delivery disabled")
+	} else {
+		waSender, err := whatsapp.NewSender(&whatsapp.Config{
+			AccessToken:   waCfg.AccessToken,
+			PhoneNumberID: waCfg.PhoneNumberID,
+			AppSecret:     waCfg.AppSecret,
+			VerifyToken:   waCfg.VerifyToken,
+			WABAID:        waCfg.WABAID,
+			APIVersion:    waCfg.APIVersion,
+			APIBaseURL:    waCfg.APIBaseURL,
+			Timeout:       waCfg.Timeout,
+		})
+		if err != nil {
+			return fmt.Errorf("initialize WhatsApp sender: %w", err)
+		}
+		opts = append(opts, gateway.WithWhatsAppSender(waSender))
+		slog.Info("whatsapp delivery enabled", "api_version", waCfg.APIVersion, "timeout", waCfg.Timeout.String())
+		if !waCfg.WebhooksEnabled() {
+			slog.Warn("whatsapp webhooks disabled; delivery tracking is off (set HEDWIG_WHATSAPP_APP_SECRET and HEDWIG_WHATSAPP_VERIFY_TOKEN to enable)")
+		}
+	}
+	if waCfg.WebhooksEnabled() {
+		opts = append(opts, gateway.WithWhatsAppWebhooks(waCfg.AppSecret, waCfg.VerifyToken))
+		slog.Info("whatsapp webhooks enabled")
+	}
+
+	addr, addrWarnings := config.EnvWithAlias("HEDWIG_ADDR", "CODEGEN_ADDR")
+	logEnvWarnings(addrWarnings)
+	if addr == "" {
+		addr = ":3060"
+	}
+
 	uri := os.Getenv("MONGODB_URI")
 	if uri == "" {
 		return errors.New("MONGODB_URI must be configured (use an authenticated MongoDB connection; TLS is required in production)")
 	}
-	adminToken := os.Getenv("CODEGEN_ADMIN_TOKEN")
+
+	adminToken, adminWarnings := config.EnvWithAlias("HEDWIG_ADMIN_TOKEN", "CODEGEN_ADMIN_TOKEN")
+	logEnvWarnings(adminWarnings)
 	if len(adminToken) < 32 {
-		return errors.New("CODEGEN_ADMIN_TOKEN must be set to at least 32 characters")
+		return errors.New("HEDWIG_ADMIN_TOKEN must be set to at least 32 characters")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -99,13 +203,13 @@ func run() error {
 		}
 	}()
 
-	store, err := newMongoStore(ctx, client.Database("codegen-codes"))
+	store, err := mongostore.New(ctx, client.Database("codegen-codes"))
 	if err != nil {
 		return fmt.Errorf("initialize MongoDB store: %w", err)
 	}
 	server := &http.Server{
 		Addr:              addr,
-		Handler:           newServerWithEmail(store, cfg.Limits, adminToken, templates, sender),
+		Handler:           gateway.NewServer(store, cfg.Limits, adminToken, opts...),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -132,11 +236,4 @@ func run() error {
 	}
 	<-shutdownDone
 	return nil
-}
-
-func env(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return fallback
 }

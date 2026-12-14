@@ -1,22 +1,47 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
+func clearHedwigAndCodegenEnv(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{
+		"MONGODB_URI",
+		"HEDWIG_ADMIN_TOKEN", "CODEGEN_ADMIN_TOKEN",
+		"HEDWIG_CONFIG", "CODEGEN_CONFIG",
+		"HEDWIG_TEMPLATES_DIR", "CODEGEN_TEMPLATES_DIR",
+		"HEDWIG_SMTP_HOST", "CODEGEN_SMTP_HOST",
+		"HEDWIG_SMTP_PORT", "CODEGEN_SMTP_PORT",
+		"HEDWIG_SMTP_SECURITY", "CODEGEN_SMTP_SECURITY",
+		"HEDWIG_SMTP_USERNAME", "CODEGEN_SMTP_USERNAME",
+		"HEDWIG_SMTP_PASSWORD", "CODEGEN_SMTP_PASSWORD",
+		"HEDWIG_SMTP_FROM_ADDRESS", "CODEGEN_SMTP_FROM_ADDRESS",
+		"HEDWIG_WHATSAPP_ACCESS_TOKEN",
+		"HEDWIG_WHATSAPP_PHONE_NUMBER_ID",
+		"HEDWIG_WHATSAPP_WABA_ID",
+		"HEDWIG_WHATSAPP_APP_SECRET",
+		"HEDWIG_WHATSAPP_WEBHOOK_VERIFY_TOKEN",
+		"HEDWIG_WHATSAPP_API_BASE_URL",
+	} {
+		t.Setenv(key, "")
+	}
+}
+
 func TestCheckValidDirectoryWithoutMongoOrAdminToken(t *testing.T) {
-	t.Setenv("MONGODB_URI", "")
-	t.Setenv("CODEGEN_ADMIN_TOKEN", "")
-	t.Setenv("CODEGEN_SMTP_HOST", "")
-	t.Setenv("CODEGEN_TEMPLATES_DIR", "")
+	clearHedwigAndCodegenEnv(t)
 
-	cfgPath := filepath.Join(t.TempDir(), "missing-codegen.toml")
-	t.Setenv("CODEGEN_CONFIG", cfgPath)
+	cfgPath := filepath.Join(t.TempDir(), "missing-hedwig.toml")
+	t.Setenv("HEDWIG_CONFIG", cfgPath)
 
-	report, err := runCheck([]string{"--templates", filepath.Join("testdata", "templates", "valid")})
+	validDir := filepath.Join("internal", "delivery", "catalog", "testdata", "templates", "valid")
+	report, err := runCheck([]string{"--templates", validDir})
 	if err != nil {
 		t.Fatalf("runCheck failed: %v\n%s", err, report)
 	}
@@ -29,10 +54,11 @@ func TestCheckValidDirectoryWithoutMongoOrAdminToken(t *testing.T) {
 }
 
 func TestCheckBrokenDirectoryReportsOffendingFile(t *testing.T) {
-	t.Setenv("CODEGEN_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
-	t.Setenv("CODEGEN_SMTP_HOST", "")
+	clearHedwigAndCodegenEnv(t)
+	t.Setenv("HEDWIG_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
 
-	report, err := runCheck([]string{"--templates", filepath.Join("testdata", "templates", "invalid_sms")})
+	invalidDir := filepath.Join("internal", "delivery", "catalog", "testdata", "templates", "invalid_sms")
+	report, err := runCheck([]string{"--templates", invalidDir})
 	if err == nil {
 		t.Fatalf("expected error for broken templates directory, got:\n%s", report)
 	}
@@ -42,16 +68,77 @@ func TestCheckBrokenDirectoryReportsOffendingFile(t *testing.T) {
 }
 
 func TestCheckInvalidSMTPConfigFails(t *testing.T) {
-	t.Setenv("CODEGEN_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
-	t.Setenv("CODEGEN_TEMPLATES_DIR", "")
-	t.Setenv("CODEGEN_SMTP_HOST", "smtp.example.com")
-	t.Setenv("CODEGEN_SMTP_SECURITY", "none")
-	t.Setenv("CODEGEN_SMTP_USERNAME", "user")
-	t.Setenv("CODEGEN_SMTP_PASSWORD", "pass")
-	t.Setenv("CODEGEN_SMTP_FROM_ADDRESS", "no-reply@example.com")
+	clearHedwigAndCodegenEnv(t)
+	t.Setenv("HEDWIG_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
+	t.Setenv("HEDWIG_SMTP_HOST", "smtp.example.com")
+	t.Setenv("HEDWIG_SMTP_SECURITY", "none")
+	t.Setenv("HEDWIG_SMTP_USERNAME", "user")
+	t.Setenv("HEDWIG_SMTP_PASSWORD", "pass")
+	t.Setenv("HEDWIG_SMTP_FROM_ADDRESS", "no-reply@example.com")
 
 	_, err := runCheck(nil)
 	if err == nil {
 		t.Fatal("expected error when credentials are set with security=none")
+	}
+}
+
+func TestCheckWhatsAppOnlineAgainstMockGraphAPI(t *testing.T) {
+	clearHedwigAndCodegenEnv(t)
+	t.Setenv("HEDWIG_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
+
+	graph := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v27.0/waba-123/message_templates" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{
+					"name":                     "auth_login_en",
+					"language":                 "en_US",
+					"status":                   "APPROVED",
+					"category":                 "AUTHENTICATION",
+					"message_send_ttl_seconds": 300,
+					"components": []map[string]any{
+						{
+							"type": "BUTTONS",
+							"buttons": []map[string]any{
+								{"type": "OTP", "otp_type": "COPY_CODE"},
+							},
+						},
+					},
+				},
+			},
+		})
+	}))
+	defer graph.Close()
+
+	t.Setenv("HEDWIG_WHATSAPP_ACCESS_TOKEN", "token-123")
+	t.Setenv("HEDWIG_WHATSAPP_PHONE_NUMBER_ID", "pn-123")
+	t.Setenv("HEDWIG_WHATSAPP_WABA_ID", "waba-123")
+	t.Setenv("HEDWIG_WHATSAPP_API_BASE_URL", graph.URL)
+
+	tmplDir := t.TempDir()
+	yamlContent := `service: alpha
+default_locale: en-US
+templates:
+  login:
+    whatsapp:
+      en-US:
+        template_name: auth_login_en
+        language: en_US
+        code_expiration_minutes: 5
+`
+	if err := os.WriteFile(filepath.Join(tmplDir, "alpha.yaml"), []byte(yamlContent), 0o600); err != nil {
+		t.Fatalf("write template: %v", err)
+	}
+
+	report, err := runCheck([]string{"--templates", tmplDir, "--online"})
+	if err != nil {
+		t.Fatalf("runCheck --online failed: %v\n%s", err, report)
+	}
+	if !strings.Contains(report, "whatsapp online: ok") || !strings.Contains(report, "ttl=300s") {
+		t.Fatalf("unexpected online report:\n%s", report)
 	}
 }

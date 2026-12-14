@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"bufio"
@@ -9,44 +9,22 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"codegen/internal/core"
 )
 
-// Limits holds all configurable validation and payload limits loaded from codegen.toml.
-// Network binding (port/address) is intentionally configured via CODEGEN_ADDR, not TOML.
-type Limits struct {
-	MaxDigits                  int
-	MinDigits                  int
-	MaxOwnerLength             int
-	MaxAttempts                int
-	DefaultExpirationSeconds   int
-	MaxExpirationSeconds       int
-	MaxBodyBytes               int64
-	SendCooldownSeconds        int
-	SendMaxPerRecipientPerHour int
-}
-
-// Config represents the contents of codegen.toml.
+// Config represents the contents of hedwig.toml.
 type Config struct {
-	Limits Limits
+	Limits core.Limits
 }
 
-func defaultConfig() Config {
-	return Config{
-		Limits: Limits{
-			MaxDigits:                  128,
-			MinDigits:                  6,
-			MaxOwnerLength:             4096,
-			MaxAttempts:                5,
-			DefaultExpirationSeconds:   300,
-			MaxExpirationSeconds:       30 * 24 * 3600, // 2592000 (30 days)
-			MaxBodyBytes:               1 << 20,        // 1048576 (1 MiB)
-			SendCooldownSeconds:        60,
-			SendMaxPerRecipientPerHour: 5,
-		},
-	}
+// Default returns the default Config.
+func Default() Config {
+	return Config{Limits: core.DefaultLimits()}
 }
 
-func (c Config) validate() error {
+// Validate checks all operational limits.
+func (c Config) Validate() error {
 	l := c.Limits
 	if l.MaxDigits < 1 {
 		return errors.New("limits.max_digits must be >= 1")
@@ -78,57 +56,96 @@ func (c Config) validate() error {
 	return nil
 }
 
-// resolveConfigPath returns CODEGEN_CONFIG if set, otherwise <UserConfigDir>/codegen.toml
-// (e.g. ~/.config/codegen.toml on Linux, %AppData%\codegen.toml on Windows).
-func resolveConfigPath() (string, error) {
-	if p := strings.TrimSpace(os.Getenv("CODEGEN_CONFIG")); p != "" {
-		return p, nil
+// ResolvedPath describes a resolved file or directory path and its origin.
+type ResolvedPath struct {
+	Path    string
+	Source  string // "env", "default", "legacy"
+	NewPath string // populated when Source == "legacy"
+}
+
+// ResolveConfigPath resolves the TOML configuration path using HEDWIG_CONFIG (or deprecated CODEGEN_CONFIG),
+// falling back to <UserConfigDir>/hedwig/hedwig.toml or legacy <UserConfigDir>/codegen.toml if it exists.
+func ResolveConfigPath() (ResolvedPath, []EnvWarning, error) {
+	p, warnings := EnvWithAlias("HEDWIG_CONFIG", "CODEGEN_CONFIG")
+	if p = strings.TrimSpace(p); p != "" {
+		return ResolvedPath{Path: p, Source: "env"}, warnings, nil
 	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
-		return "", fmt.Errorf("resolve user config dir: %w", err)
+		return ResolvedPath{}, warnings, fmt.Errorf("resolve user config dir: %w", err)
 	}
-	return filepath.Join(dir, "codegen.toml"), nil
+	newPath := filepath.Join(dir, "hedwig", "hedwig.toml")
+	if _, err := os.Stat(newPath); err == nil {
+		return ResolvedPath{Path: newPath, Source: "default"}, warnings, nil
+	}
+	legacyPath := filepath.Join(dir, "codegen.toml")
+	if _, err := os.Stat(legacyPath); err == nil {
+		return ResolvedPath{Path: legacyPath, Source: "legacy", NewPath: newPath}, warnings, nil
+	}
+	return ResolvedPath{Path: newPath, Source: "default"}, warnings, nil
 }
 
-// loadConfigReadOnly reads and validates the TOML config at path without creating it if missing.
-func loadConfigReadOnly(path string) (cfg Config, exists bool, err error) {
+// ResolveTemplatesDir resolves HEDWIG_TEMPLATES_DIR (or deprecated CODEGEN_TEMPLATES_DIR) or <UserConfigDir>/hedwig/templates.
+// If overrideFlag is non-empty, it takes precedence as "flag".
+func ResolveTemplatesDir(overrideFlag string) (res ResolvedPath, exists bool, warnings []EnvWarning, userDirErr error) {
+	if p := strings.TrimSpace(overrideFlag); p != "" {
+		return ResolvedPath{Path: p, Source: "flag"}, dirExists(p), nil, nil
+	}
+	p, warnings := EnvWithAlias("HEDWIG_TEMPLATES_DIR", "CODEGEN_TEMPLATES_DIR")
+	if p = strings.TrimSpace(p); p != "" {
+		return ResolvedPath{Path: p, Source: "env"}, dirExists(p), warnings, nil
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return ResolvedPath{Source: "default"}, false, warnings, fmt.Errorf("resolve user config dir: %w", err)
+	}
+	def := filepath.Join(dir, "hedwig", "templates")
+	return ResolvedPath{Path: def, Source: "default"}, dirExists(def), warnings, nil
+}
+
+func dirExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// LoadReadOnly reads and validates the TOML config at path without creating it if missing.
+func LoadReadOnly(path string) (cfg Config, exists bool, err error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return defaultConfig(), false, nil
+			return Default(), false, nil
 		}
 		return Config{}, false, fmt.Errorf("read config %q: %w", path, err)
 	}
-	cfg, err = parseConfigTOML(data)
+	cfg, err = ParseTOML(data)
 	if err != nil {
 		return Config{}, true, fmt.Errorf("parse config %q: %w", path, err)
 	}
-	if err := cfg.validate(); err != nil {
+	if err := cfg.Validate(); err != nil {
 		return Config{}, true, fmt.Errorf("invalid config %q: %w", path, err)
 	}
 	return cfg, true, nil
 }
 
-// loadOrCreateConfig reads the TOML config at path, or auto-generates it with defaults if missing.
-func loadOrCreateConfig(path string) (cfg Config, created bool, err error) {
+// LoadOrCreate reads the TOML config at path, or auto-generates it with defaults if missing.
+func LoadOrCreate(path string) (cfg Config, created bool, err error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			return Config{}, false, fmt.Errorf("read config %q: %w", path, err)
 		}
-		cfg = defaultConfig()
+		cfg = Default()
 		if err := writeDefaultConfig(path, cfg); err != nil {
 			return Config{}, false, err
 		}
 		return cfg, true, nil
 	}
 
-	cfg, err = parseConfigTOML(data)
+	cfg, err = ParseTOML(data)
 	if err != nil {
 		return Config{}, false, fmt.Errorf("parse config %q: %w", path, err)
 	}
-	if err := cfg.validate(); err != nil {
+	if err := cfg.Validate(); err != nil {
 		return Config{}, false, fmt.Errorf("invalid config %q: %w", path, err)
 	}
 	return cfg, false, nil
@@ -140,8 +157,8 @@ func writeDefaultConfig(path string, cfg Config) error {
 		return fmt.Errorf("create config directory %q: %w", dir, err)
 	}
 
-	content := renderConfigTOML(cfg)
-	tmp, err := os.CreateTemp(dir, ".codegen.toml.*")
+	content := RenderTOML(cfg)
+	tmp, err := os.CreateTemp(dir, ".hedwig.toml.*")
 	if err != nil {
 		return fmt.Errorf("create temp config in %q: %w", dir, err)
 	}
@@ -171,10 +188,11 @@ func writeDefaultConfig(path string, cfg Config) error {
 	return nil
 }
 
-func renderConfigTOML(cfg Config) string {
+// RenderTOML renders Config into the canonical hedwig.toml format.
+func RenderTOML(cfg Config) string {
 	l := cfg.Limits
-	return fmt.Sprintf(`# Codegen API configuration (auto-generated)
-# Only operational limits belong here. HTTP bind address uses CODEGEN_ADDR.
+	return fmt.Sprintf(`# Hedwig configuration (auto-generated)
+# Only operational limits belong here. HTTP bind address uses HEDWIG_ADDR.
 
 [limits]
 max_digits = %d
@@ -199,15 +217,16 @@ send_max_per_recipient_per_hour = %d
 	)
 }
 
-func parseConfigTOML(data []byte) (Config, error) {
-	cfg := defaultConfig()
+// ParseTOML parses the [limits] TOML configuration.
+func ParseTOML(data []byte) (Config, error) {
+	cfg := Default()
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	section := ""
 	lineNum := 0
 
 	for scanner.Scan() {
 		lineNum++
-		line := stripTOMLComment(scanner.Text())
+		line := StripTOMLComment(scanner.Text())
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -271,7 +290,8 @@ func parseConfigTOML(data []byte) (Config, error) {
 	return cfg, nil
 }
 
-func stripTOMLComment(line string) string {
+// StripTOMLComment removes any # comment from a TOML line.
+func StripTOMLComment(line string) string {
 	if idx := strings.IndexByte(line, '#'); idx >= 0 {
 		return line[:idx]
 	}

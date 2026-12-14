@@ -1,0 +1,484 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	MaxEmailTemplateVariables     = 20
+	MaxEmailTemplateVariableChars = 256
+	MaxWhatsAppCodeDigits         = 15
+	DeliveryRecordTTL             = 7 * 24 * time.Hour
+)
+
+var ReservedEmailTemplateVars = map[string]struct{}{
+	"code":               {},
+	"expires_in_minutes": {},
+	"expires_at":         {},
+	"service":            {},
+}
+
+// Deliveries orchestrates code generation, rate limiting, storage, and channel delivery.
+type Deliveries struct {
+	codes      CodeStore
+	limiter    RateLimiter
+	deliveries DeliveryStore
+	templates  TemplateResolver
+	email      Sender
+	whatsapp   Sender
+	limits     Limits
+	now        func() time.Time
+}
+
+// NewDeliveries constructs a Deliveries use case.
+func NewDeliveries(
+	codes CodeStore,
+	limiter RateLimiter,
+	deliveries DeliveryStore,
+	templates TemplateResolver,
+	email Sender,
+	whatsapp Sender,
+	limits Limits,
+	now func() time.Time,
+) *Deliveries {
+	if now == nil {
+		now = time.Now
+	}
+	return &Deliveries{
+		codes:      codes,
+		limiter:    limiter,
+		deliveries: deliveries,
+		templates:  templates,
+		email:      email,
+		whatsapp:   whatsapp,
+		limits:     limits,
+		now:        now,
+	}
+}
+
+// SendEmailInput carries validated-pending input for email delivery.
+type SendEmailInput struct {
+	Service           string
+	Owner             string
+	To                string
+	Digits            int
+	ExpirationSeconds *int
+	Template          string
+	Locale            string
+	Variables         map[string]string
+}
+
+// SendEmailOutput describes the outcome of an email send attempt.
+type SendEmailOutput struct {
+	Service   string
+	Owner     string
+	Channel   Channel
+	Template  string
+	Locale    string
+	MaskedTo  string
+	ExpiresAt time.Time
+	Sent      bool
+}
+
+// SendWhatsAppInput carries input for WhatsApp OTP delivery.
+type SendWhatsAppInput struct {
+	Service           string
+	Owner             string
+	To                string
+	Digits            int
+	ExpirationSeconds *int
+	Template          string
+	Locale            string
+	ScenarioHint      string
+}
+
+// SendWhatsAppOutput describes the outcome of a WhatsApp send attempt.
+type SendWhatsAppOutput struct {
+	DeliveryID string
+	Service    string
+	Owner      string
+	Channel    Channel
+	Template   string
+	Locale     string
+	MaskedTo   string
+	Status     DeliveryStatus
+	ExpiresAt  time.Time
+	Sent       bool
+}
+
+// SendEmail executes the email delivery flow.
+func (d *Deliveries) SendEmail(ctx context.Context, in SendEmailInput) (SendEmailOutput, error) {
+	if d.email == nil {
+		return SendEmailOutput{}, ErrNotConfigured
+	}
+
+	owner, err := ValidateOwner(in.Owner, d.limits.MaxOwnerLength)
+	if err != nil {
+		return SendEmailOutput{}, err
+	}
+	if err := ValidateDigits(in.Digits, d.limits.MinDigits, d.limits.MaxDigits); err != nil {
+		return SendEmailOutput{}, err
+	}
+	expiration, err := ValidateExpiration(in.ExpirationSeconds, d.limits.DefaultExpirationSeconds, d.limits.MaxExpirationSeconds)
+	if err != nil {
+		return SendEmailOutput{}, err
+	}
+	to, err := ValidateEmailAddress(in.To)
+	if err != nil {
+		return SendEmailOutput{}, err
+	}
+	if !TemplateNamePattern.MatchString(in.Template) {
+		return SendEmailOutput{}, &ValidationError{Message: "invalid template name"}
+	}
+	if in.Locale != "" && !LocaleTagPattern.MatchString(in.Locale) {
+		return SendEmailOutput{}, &ValidationError{Message: "invalid locale"}
+	}
+	if len(in.Variables) > MaxEmailTemplateVariables {
+		return SendEmailOutput{}, &ValidationError{Message: fmt.Sprintf("variables must not exceed %d entries", MaxEmailTemplateVariables)}
+	}
+	for k, v := range in.Variables {
+		if _, isReserved := ReservedEmailTemplateVars[k]; isReserved {
+			return SendEmailOutput{}, &ValidationError{Message: fmt.Sprintf("variable %q is reserved", k)}
+		}
+		if HasControlChar(v) || utf8.RuneCountInString(v) > MaxEmailTemplateVariableChars {
+			return SendEmailOutput{}, &ValidationError{Message: fmt.Sprintf("variable %q exceeds %d characters or contains control characters", k, MaxEmailTemplateVariableChars)}
+		}
+	}
+
+	if d.templates == nil {
+		return SendEmailOutput{}, ErrTemplateNotFound
+	}
+	tmpl, chosenLocale, err := d.templates.ResolveEmail(in.Service, in.Template, in.Locale)
+	if err != nil {
+		return SendEmailOutput{}, err
+	}
+	declared := tmpl.DeclaredVariables()
+	for k := range in.Variables {
+		if _, ok := declared[k]; !ok {
+			return SendEmailOutput{}, &ValidationError{Message: fmt.Sprintf("undeclared variable %q", k)}
+		}
+	}
+	for k := range declared {
+		if _, ok := in.Variables[k]; !ok {
+			return SendEmailOutput{}, &ValidationError{Message: fmt.Sprintf("missing required variable %q", k)}
+		}
+	}
+
+	code, err := GenerateCode(in.Digits, d.limits.MinDigits, d.limits.MaxDigits)
+	if err != nil {
+		return SendEmailOutput{}, fmt.Errorf("code generation failed: %w", err)
+	}
+
+	now := d.now().UTC()
+	expiresAt := now.Add(time.Duration(expiration) * time.Second)
+	expiresInMinutes := (expiration + 59) / 60
+
+	renderData := make(map[string]string, len(in.Variables)+len(ReservedEmailTemplateVars))
+	for k, v := range in.Variables {
+		renderData[k] = v
+	}
+	renderData["code"] = code
+	renderData["expires_in_minutes"] = strconv.Itoa(expiresInMinutes)
+	renderData["expires_at"] = expiresAt.UTC().Format(time.RFC3339)
+	renderData["service"] = in.Service
+
+	fromName, subject, text, err := tmpl.Render(renderData)
+	if err != nil {
+		return SendEmailOutput{}, &ValidationError{Message: "template rendering failed"}
+	}
+
+	maskedTo := MaskEmail(to)
+	cdKey := "cd:" + in.Service + ":" + owner + ":email"
+	cooldown := time.Duration(d.limits.SendCooldownSeconds) * time.Second
+
+	out := SendEmailOutput{
+		Service:   in.Service,
+		Owner:     owner,
+		Channel:   ChannelEmail,
+		Template:  in.Template,
+		Locale:    chosenLocale,
+		MaskedTo:  maskedTo,
+		ExpiresAt: expiresAt,
+	}
+
+	ok, retryAfter, err := d.limiter.AcquireSendSlot(ctx, cdKey, now, cooldown)
+	if err != nil {
+		return out, fmt.Errorf("%w: %v", ErrStorageUnavailable, err)
+	}
+	if !ok {
+		return out, &RateLimitedError{RetryAfter: retryAfter, Message: "send cooldown active"}
+	}
+
+	hourBucket := now.Truncate(time.Hour).Unix()
+	rcKey := fmt.Sprintf("rc:%s:%s:%d", in.Service, HashRecipient(in.Service, strings.ToLower(to)), hourBucket)
+	allowed, err := d.limiter.AllowRecipient(ctx, rcKey, now, time.Hour, d.limits.SendMaxPerRecipientPerHour)
+	if err != nil {
+		_ = d.limiter.ReleaseSendSlot(ctx, cdKey, now)
+		return out, fmt.Errorf("%w: %v", ErrStorageUnavailable, err)
+	}
+	if !allowed {
+		_ = d.limiter.ReleaseSendSlot(ctx, cdKey, now)
+		nextHour := now.Truncate(time.Hour).Add(time.Hour)
+		return out, &RateLimitedError{RetryAfter: nextHour.Sub(now), Message: "recipient hourly limit exceeded"}
+	}
+
+	gen, err := d.codes.PutWithGeneration(ctx, Code{
+		Service:   in.Service,
+		Owner:     owner,
+		Code:      code,
+		ExpiresAt: expiresAt,
+	})
+	if err != nil {
+		_ = d.limiter.ReleaseSendSlot(ctx, cdKey, now)
+		return out, fmt.Errorf("%w: %v", ErrStorageUnavailable, err)
+	}
+
+	_, err = d.email.Send(ctx, SendRequest{
+		To:       to,
+		Code:     code,
+		FromName: fromName,
+		Subject:  subject,
+		Text:     text,
+	})
+	if err != nil {
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		_, _ = d.codes.DeleteGeneration(rollbackCtx, in.Service, owner, gen)
+		_ = d.limiter.ReleaseSendSlot(rollbackCtx, cdKey, now)
+		return out, err
+	}
+
+	out.Sent = true
+	return out, nil
+}
+
+// SendWhatsApp executes the WhatsApp authentication template delivery flow.
+func (d *Deliveries) SendWhatsApp(ctx context.Context, in SendWhatsAppInput) (SendWhatsAppOutput, error) {
+	if d.whatsapp == nil {
+		return SendWhatsAppOutput{}, ErrNotConfigured
+	}
+
+	owner, err := ValidateOwner(in.Owner, d.limits.MaxOwnerLength)
+	if err != nil {
+		return SendWhatsAppOutput{}, err
+	}
+	to, err := ValidateE164Phone(in.To)
+	if err != nil {
+		return SendWhatsAppOutput{}, err
+	}
+	maxWADigits := d.limits.MaxDigits
+	if maxWADigits > MaxWhatsAppCodeDigits {
+		maxWADigits = MaxWhatsAppCodeDigits
+	}
+	if err := ValidateDigits(in.Digits, d.limits.MinDigits, maxWADigits); err != nil {
+		return SendWhatsAppOutput{}, err
+	}
+	if !TemplateNamePattern.MatchString(in.Template) {
+		return SendWhatsAppOutput{}, &ValidationError{Message: "invalid template name"}
+	}
+	if in.Locale != "" && !LocaleTagPattern.MatchString(in.Locale) {
+		return SendWhatsAppOutput{}, &ValidationError{Message: "invalid locale"}
+	}
+
+	if d.templates == nil {
+		return SendWhatsAppOutput{}, ErrTemplateNotFound
+	}
+	tmpl, chosenLocale, err := d.templates.ResolveWhatsApp(in.Service, in.Template, in.Locale)
+	if err != nil {
+		return SendWhatsAppOutput{}, err
+	}
+
+	// Expiration alignment with template's code_expiration_minutes.
+	var expiration int
+	if tmpl.CodeExpirationMinutes > 0 {
+		templateMax := tmpl.CodeExpirationMinutes * 60
+		if in.ExpirationSeconds == nil {
+			expiration = templateMax
+			if expiration > d.limits.MaxExpirationSeconds {
+				expiration = d.limits.MaxExpirationSeconds
+			}
+		} else {
+			expiration, err = ValidateExpiration(in.ExpirationSeconds, d.limits.DefaultExpirationSeconds, d.limits.MaxExpirationSeconds)
+			if err != nil {
+				return SendWhatsAppOutput{}, err
+			}
+			if expiration > templateMax {
+				return SendWhatsAppOutput{}, &ValidationError{
+					Message: fmt.Sprintf("expiration_seconds must not exceed template code_expiration_minutes (%d seconds)", templateMax),
+				}
+			}
+		}
+	} else {
+		expiration, err = ValidateExpiration(in.ExpirationSeconds, d.limits.DefaultExpirationSeconds, d.limits.MaxExpirationSeconds)
+		if err != nil {
+			return SendWhatsAppOutput{}, err
+		}
+	}
+
+	code, err := GenerateCode(in.Digits, d.limits.MinDigits, maxWADigits)
+	if err != nil {
+		return SendWhatsAppOutput{}, fmt.Errorf("code generation failed: %w", err)
+	}
+
+	now := d.now().UTC()
+	expiresAt := now.Add(time.Duration(expiration) * time.Second)
+	maskedTo := MaskPhone(to)
+	rcHash := HashRecipient(in.Service, to)
+
+	out := SendWhatsAppOutput{
+		Service:   in.Service,
+		Owner:     owner,
+		Channel:   ChannelWhatsApp,
+		Template:  in.Template,
+		Locale:    chosenLocale,
+		MaskedTo:  maskedTo,
+		ExpiresAt: expiresAt,
+	}
+
+	cdKey := "cd:" + in.Service + ":" + owner + ":whatsapp"
+	cooldown := time.Duration(d.limits.SendCooldownSeconds) * time.Second
+
+	ok, retryAfter, err := d.limiter.AcquireSendSlot(ctx, cdKey, now, cooldown)
+	if err != nil {
+		return out, fmt.Errorf("%w: %v", ErrStorageUnavailable, err)
+	}
+	if !ok {
+		return out, &RateLimitedError{RetryAfter: retryAfter, Message: "send cooldown active"}
+	}
+
+	hourBucket := now.Truncate(time.Hour).Unix()
+	rcKey := fmt.Sprintf("rc:%s:%s:%d", in.Service, rcHash, hourBucket)
+	allowed, err := d.limiter.AllowRecipient(ctx, rcKey, now, time.Hour, d.limits.SendMaxPerRecipientPerHour)
+	if err != nil {
+		_ = d.limiter.ReleaseSendSlot(ctx, cdKey, now)
+		return out, fmt.Errorf("%w: %v", ErrStorageUnavailable, err)
+	}
+	if !allowed {
+		_ = d.limiter.ReleaseSendSlot(ctx, cdKey, now)
+		nextHour := now.Truncate(time.Hour).Add(time.Hour)
+		return out, &RateLimitedError{RetryAfter: nextHour.Sub(now), Message: "recipient hourly limit exceeded"}
+	}
+
+	deliveryID, err := GenerateDeliveryID()
+	if err != nil {
+		_ = d.limiter.ReleaseSendSlot(ctx, cdKey, now)
+		return out, fmt.Errorf("delivery id generation failed: %w", err)
+	}
+	out.DeliveryID = deliveryID
+
+	gen, err := d.codes.PutWithGeneration(ctx, Code{
+		Service:   in.Service,
+		Owner:     owner,
+		Code:      code,
+		ExpiresAt: expiresAt,
+	})
+	if err != nil {
+		_ = d.limiter.ReleaseSendSlot(ctx, cdKey, now)
+		return out, fmt.Errorf("%w: %v", ErrStorageUnavailable, err)
+	}
+
+	delivery := Delivery{
+		ID:              deliveryID,
+		Service:         in.Service,
+		Owner:           owner,
+		Channel:         ChannelWhatsApp,
+		Template:        in.Template,
+		Locale:          chosenLocale,
+		Generation:      gen,
+		Status:          StatusPending,
+		RecipientHash:   rcHash,
+		RecipientMasked: maskedTo,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+		ExpiresAt:       now.Add(DeliveryRecordTTL),
+	}
+	if err := d.deliveries.CreateDelivery(ctx, delivery); err != nil {
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		_, _ = d.codes.DeleteGeneration(rollbackCtx, in.Service, owner, gen)
+		_ = d.limiter.ReleaseSendSlot(rollbackCtx, cdKey, now)
+		return out, fmt.Errorf("%w: %v", ErrStorageUnavailable, err)
+	}
+
+	res, err := d.whatsapp.Send(ctx, SendRequest{
+		To:                 to,
+		Code:               code,
+		TemplateName:       tmpl.TemplateName,
+		Language:           tmpl.Language,
+		CodeExpirationMins: tmpl.CodeExpirationMinutes,
+		ScenarioHint:       in.ScenarioHint,
+	})
+	if err != nil {
+		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		_, _ = d.codes.DeleteGeneration(rollbackCtx, in.Service, owner, gen)
+		_ = d.limiter.ReleaseSendSlot(rollbackCtx, cdKey, now)
+		var errCodePtr *int
+		var dErr *DeliveryError
+		if errors.As(err, &dErr) && dErr.ProviderCode != 0 {
+			c := dErr.ProviderCode
+			errCodePtr = &c
+		}
+		_ = d.deliveries.MarkDeliveryFailed(rollbackCtx, deliveryID, errCodePtr, d.now().UTC())
+		return out, err
+	}
+
+	if err := d.deliveries.MarkDeliveryAccepted(ctx, deliveryID, res.ProviderMessageID, d.now().UTC()); err != nil {
+		return out, fmt.Errorf("%w: %v", ErrStorageUnavailable, err)
+	}
+
+	out.Sent = true
+	out.Status = StatusAccepted
+	return out, nil
+}
+
+// GetDelivery fetches a delivery record scoped to service.
+func (d *Deliveries) GetDelivery(ctx context.Context, service, id string) (Delivery, error) {
+	if !DeliveryIDPattern.MatchString(id) {
+		return Delivery{}, &ValidationError{Message: "invalid delivery_id"}
+	}
+	item, found, err := d.deliveries.GetDelivery(ctx, service, id)
+	if err != nil {
+		return Delivery{}, fmt.Errorf("%w: %v", ErrStorageUnavailable, err)
+	}
+	if !found {
+		return Delivery{}, ErrDeliveryNotFound
+	}
+	return item, nil
+}
+
+// ApplyStatusUpdate applies a webhook status update idempotently and invalidates codes on failure.
+func (d *Deliveries) ApplyStatusUpdate(ctx context.Context, providerMsgID string, status DeliveryStatus, errorCode *int) (Delivery, bool, error) {
+	if providerMsgID == "" {
+		return Delivery{}, false, nil
+	}
+	deliv, updated, err := d.deliveries.UpdateDeliveryStatusByProviderID(ctx, providerMsgID, status, errorCode, d.now().UTC())
+	if err != nil {
+		return Delivery{}, false, err
+	}
+	if updated && status == StatusFailed && deliv.Generation != "" {
+		_, _ = d.codes.DeleteGeneration(ctx, deliv.Service, deliv.Owner, deliv.Generation)
+	}
+	return deliv, updated, nil
+}
+
+// ReportButton handles DID_NOT_REQUEST_CODE button webhooks.
+func (d *Deliveries) ReportButton(ctx context.Context, contextMsgID string) (Delivery, bool, error) {
+	if contextMsgID == "" {
+		return Delivery{}, false, nil
+	}
+	deliv, updated, err := d.deliveries.MarkDeliveryReportedByProviderID(ctx, contextMsgID, d.now().UTC())
+	if err != nil {
+		return Delivery{}, false, err
+	}
+	if updated && deliv.Generation != "" {
+		_, _ = d.codes.DeleteGeneration(ctx, deliv.Service, deliv.Owner, deliv.Generation)
+	}
+	return deliv, updated, nil
+}

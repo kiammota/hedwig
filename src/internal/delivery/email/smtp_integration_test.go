@@ -1,4 +1,4 @@
-package main
+package email_test
 
 import (
 	"context"
@@ -11,6 +11,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"codegen/internal/core"
+	"codegen/internal/delivery/catalog"
+	"codegen/internal/delivery/email"
+	"codegen/internal/gateway"
+	"codegen/internal/store/memory"
 )
 
 type mailpitSummary struct {
@@ -42,14 +48,21 @@ type mailpitMessage struct {
 
 func mailpitClient(t *testing.T) (smtpHost string, smtpPort int, apiBase string) {
 	t.Helper()
-	smtpAddr := os.Getenv("CODEGEN_TEST_SMTP_ADDR")
-	apiBase = strings.TrimRight(os.Getenv("CODEGEN_TEST_MAILPIT_API"), "/")
+	smtpAddr := os.Getenv("HEDWIG_TEST_SMTP_ADDR")
+	if smtpAddr == "" {
+		smtpAddr = os.Getenv("CODEGEN_TEST_SMTP_ADDR")
+	}
+	apiBase = os.Getenv("HEDWIG_TEST_MAILPIT_API")
+	if apiBase == "" {
+		apiBase = os.Getenv("CODEGEN_TEST_MAILPIT_API")
+	}
+	apiBase = strings.TrimRight(apiBase, "/")
 	if smtpAddr == "" || apiBase == "" {
-		t.Skip("CODEGEN_TEST_SMTP_ADDR and CODEGEN_TEST_MAILPIT_API are not configured")
+		t.Skip("HEDWIG_TEST_SMTP_ADDR and HEDWIG_TEST_MAILPIT_API are not configured")
 	}
 	host, portStr, ok := strings.Cut(smtpAddr, ":")
 	if !ok {
-		t.Fatalf("invalid CODEGEN_TEST_SMTP_ADDR %q", smtpAddr)
+		t.Fatalf("invalid SMTP addr %q", smtpAddr)
 	}
 	port, err := strconv.Atoi(portStr)
 	if err != nil {
@@ -78,18 +91,18 @@ func TestSMTPIntegrationMailpit(t *testing.T) {
 	host, port, apiBase := mailpitClient(t)
 	clearMailpit(t, apiBase)
 
-	sender, err := newSMTPSender(&smtpConfig{
+	sender, err := email.NewSMTSender(&email.Config{
 		Host:        host,
 		Port:        port,
-		Security:    smtpSecurityNone,
-		FromAddress: "no-reply@codegen.local",
+		Security:    email.SecurityNone,
+		FromAddress: "no-reply@hedwig.local",
 		Timeout:     5 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	err = sender.Send(context.Background(), Message{
+	_, err = sender.Send(context.Background(), core.SendRequest{
 		To:       "maria@example.com",
 		FromName: "Gavion",
 		Subject:  "Seu código de acesso",
@@ -122,7 +135,7 @@ func TestSMTPIntegrationMailpit(t *testing.T) {
 	if err := json.NewDecoder(detailResp.Body).Decode(&detail); err != nil {
 		t.Fatal(err)
 	}
-	if detail.From.Address != "no-reply@codegen.local" || detail.From.Name != "Gavion" {
+	if detail.From.Address != "no-reply@hedwig.local" || detail.From.Name != "Gavion" {
 		t.Fatalf("unexpected From: %+v", detail.From)
 	}
 	if len(detail.To) != 1 || detail.To[0].Address != "maria@example.com" {
@@ -151,18 +164,18 @@ func TestSMTPIntegrationMailpit(t *testing.T) {
 }
 
 func TestSMTPIntegrationClosedPortHonorsTimeout(t *testing.T) {
-	sender, err := newSMTPSender(&smtpConfig{
+	sender, err := email.NewSMTSender(&email.Config{
 		Host:        "127.0.0.1",
 		Port:        19999,
-		Security:    smtpSecurityNone,
-		FromAddress: "no-reply@codegen.local",
+		Security:    email.SecurityNone,
+		FromAddress: "no-reply@hedwig.local",
 		Timeout:     2 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	err = sender.Send(context.Background(), Message{
+	_, err = sender.Send(context.Background(), core.SendRequest{
 		To:      "maria@example.com",
 		Subject: "Test",
 		Text:    "Code 123456",
@@ -179,25 +192,33 @@ func TestSMTPIntegrationEndToEndHandlerAndValidate(t *testing.T) {
 	host, port, apiBase := mailpitClient(t)
 	clearMailpit(t, apiBase)
 
-	sender, err := newSMTPSender(&smtpConfig{
+	sender, err := email.NewSMTSender(&email.Config{
 		Host:        host,
 		Port:        port,
-		Security:    smtpSecurityNone,
-		FromAddress: "no-reply@codegen.local",
+		Security:    email.SecurityNone,
+		FromAddress: "no-reply@hedwig.local",
 		Timeout:     5 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cat, err := loadTemplatesDir(filepath.Join("testdata", "templates", "valid"))
+	cat, err := catalog.LoadDir(filepath.Join("..", "catalog", "testdata", "templates", "valid"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newServerWithEmail(newMemStore(), testLimits(), testAdminToken, cat, sender)
+	const alphaKey = "cg_live_test_alpha_key"
+	store := memory.New(core.Service{Name: "alpha", KeyHash: core.HashServiceKey(alphaKey), Active: true})
+	h := gateway.NewServer(store, core.DefaultLimits(), "test-admin-token-with-more-than-32-characters",
+		gateway.WithTemplates(cat),
+		gateway.WithEmailSender(sender),
+	)
 
-	st, res, _ := request(t, h, http.MethodPost, "/codegen/send/email", `{"owner":"e2e-user","to":"e2e@example.com","digits":6,"template":"login","locale":"pt-BR","variables":{"name":"Maria"}}`, testAlphaKey)
-	if st != http.StatusOK || res["sent"] != true {
-		t.Fatalf("send = %d %v", st, res)
+	req, _ := http.NewRequest(http.MethodPost, "/codegen/send/email", strings.NewReader(`{"owner":"e2e-user","to":"e2e@example.com","digits":6,"template":"login","locale":"pt-BR","variables":{"name":"Maria"}}`))
+	req.Header.Set("Authorization", "Bearer "+alphaKey)
+	rec := newRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.code != http.StatusOK {
+		t.Fatalf("send = %d %s", rec.code, rec.body)
 	}
 
 	resp, err := http.Get(apiBase + "/api/v1/messages")
@@ -227,8 +248,27 @@ func TestSMTPIntegrationEndToEndHandlerAndValidate(t *testing.T) {
 		t.Fatalf("code not found in Mailpit message: %q", detail.Text)
 	}
 
-	st, valRes, _ := request(t, h, http.MethodPost, "/codegen/validate", `{"owner":"e2e-user","code":"`+code+`"}`, testAlphaKey)
-	if st != http.StatusOK || valRes["valid"] != true {
-		t.Fatalf("validate = %d %v", st, valRes)
+	valReq, _ := http.NewRequest(http.MethodPost, "/codegen/validate", strings.NewReader(`{"owner":"e2e-user","code":"`+code+`"}`))
+	valReq.Header.Set("Authorization", "Bearer "+alphaKey)
+	valRec := newRecorder()
+	h.ServeHTTP(valRec, valReq)
+	var valRes map[string]any
+	_ = json.Unmarshal([]byte(valRec.body), &valRes)
+	if valRec.code != http.StatusOK || valRes["valid"] != true {
+		t.Fatalf("validate = %d %v", valRec.code, valRes)
 	}
 }
+
+type simpleRecorder struct {
+	code   int
+	header http.Header
+	body   string
+}
+
+func newRecorder() *simpleRecorder {
+	return &simpleRecorder{code: 200, header: make(http.Header)}
+}
+
+func (r *simpleRecorder) Header() http.Header         { return r.header }
+func (r *simpleRecorder) WriteHeader(statusCode int)  { r.code = statusCode }
+func (r *simpleRecorder) Write(p []byte) (int, error) { r.body += string(p); return len(p), nil }

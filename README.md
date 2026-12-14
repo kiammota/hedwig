@@ -69,6 +69,7 @@ All responses are JSON (except `GET /hedwig/webhooks/whatsapp` challenge and `GE
 | `GET` | `/hedwig/console/api/session` | None / Console | Check current operator session status |
 | `GET` | `/hedwig/console/api/overview`, `/hedwig/console/api/settings` | Console | Installation overview & diagnostics |
 | `GET`, `POST` | `/hedwig/console/api/templates`, `/hedwig/console/api/templates/validate` | Console | Template catalog & YAML dry-run validator |
+| `GET`, `PUT`, `DELETE` | `/hedwig/console/api/templates/{service}` | Admin token | Read, save, and delete one service's YAML template file |
 | `GET` | `/hedwig/console/api/deliveries`, `/hedwig/console/api/deliveries/{delivery_id}` | Console | Paginated delivery inspection |
 
 ## Configuration
@@ -199,7 +200,7 @@ Console authentication is **disabled by default** until both environment variabl
 - **Dashboard**: API/MongoDB health, active services, template counts, delivery status breakdown, and recent failures/reports.
 - **Services**: List registered services, create new services (one-time `cg_live_...` key reveal), rotate keys, revoke services, and inspect configured channels.
 - **WhatsApp**: Provider configuration status (Meta Cloud API `phone_number_id`, `waba_id`, Graph API version, webhook status; Evolution API v2 connection health, rate ceiling, and risk notice) and recent WhatsApp deliveries.
-- **Templates**: Read-only catalog inspection across services/locales and a dry-run YAML validator (`POST /hedwig/console/api/templates/validate`).
+- **Templates**: Admin-managed service template workspace. Create multiple message keys per service and configure Email (SMTP) and WhatsApp (Meta/Evolution) content independently per locale. Saving validates the YAML and hot-reloads the active catalog.
 - **Deliveries**: Paginated, filterable delivery history (`service`, `channel`, `status`, `delivery_id`) with sanitized detail inspection.
 - **Settings**: Non-secret installation diagnostics, resolved paths, operational limits, and console-mutable vs. environment-managed configuration scope.
 

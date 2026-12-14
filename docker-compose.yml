@@ -67,7 +67,7 @@ services:
       HEDWIG_CONSOLE_PASSWORD: "${HEDWIG_CONSOLE_PASSWORD:-}"
     volumes:
       - hedwig_config:/home/appuser/.config
-      - ./templates:/etc/hedwig/templates:ro
+      - ./templates:/etc/hedwig/templates:rw
       - mongo_tls_ca:/run/mongodb-ca:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3060/hedwig"]

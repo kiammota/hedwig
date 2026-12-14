@@ -738,3 +738,80 @@ func TestSwaggerRouteReleaseMode(t *testing.T) {
 		})
 	}
 }
+
+func TestConsoleTemplateManagementRequiresAdminAndHotReloadsCatalog(t *testing.T) {
+	dir := t.TempDir()
+	manager := catalog.NewManager(dir, catalog.NewEmpty())
+	manager.SetWhatsAppDefaults(catalog.WhatsAppDefaults{
+		DefaultLocale:       "pt-BR",
+		MetaDefaultLanguage: "pt_BR",
+		ConfiguredProviders: map[string]bool{"meta": true, "evolution": true},
+	})
+	h := gateway.NewServer(
+		newTestMemStore(), testLimits(), testAdminToken,
+		gateway.WithTemplates(manager),
+		gateway.WithConsoleAuth("operator", "console-password"),
+	)
+
+	if status, _, _ := doRequest(t, h, "GET", "/hedwig/console/api/templates/alpha", "", ""); status != http.StatusUnauthorized {
+		t.Fatalf("template read without admin token = %d, want 401", status)
+	}
+	if status, _, _ := doRequest(t, h, "PUT", "/hedwig/console/api/templates/alpha", `{}`, ""); status != http.StatusUnauthorized {
+		t.Fatalf("template write without admin token = %d, want 401", status)
+	}
+	if status, _, _ := doRequest(t, h, "PUT", "/hedwig/console/api/templates/validate", `{}`, ""); status != http.StatusUnauthorized {
+		t.Fatalf("template write to reserved validation path without admin token = %d, want 401", status)
+	}
+	if status, _, _ := doRequest(t, h, "GET", "/hedwig/console/api/templates/validate", "", ""); status != http.StatusUnauthorized {
+		t.Fatalf("template read from reserved validation path without admin token = %d, want 401", status)
+	}
+
+	loginReq := httptest.NewRequest(http.MethodPost, "/hedwig/console/api/login", strings.NewReader(`{"username":"operator","password":"console-password"}`))
+	loginReq.Header.Set("X-Requested-With", "HedwigConsole")
+	loginRec := httptest.NewRecorder()
+	h.ServeHTTP(loginRec, loginReq)
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("console login = %d, want 200", loginRec.Code)
+	}
+	cookies := loginRec.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatal("console login did not issue a session cookie")
+	}
+	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
+		request := httptest.NewRequest(method, "/hedwig/console/api/templates/validate", strings.NewReader(`{}`))
+		request.AddCookie(cookies[0])
+		request.Header.Set("X-Requested-With", "HedwigConsole")
+		recorder := httptest.NewRecorder()
+		h.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusForbidden {
+			t.Fatalf("console-session %s on reserved validation path = %d, want 403 without admin token", method, recorder.Code)
+		}
+	}
+
+	status, initial, _ := doRequest(t, h, "GET", "/hedwig/console/api/templates/alpha", "", testAdminToken)
+	if status != http.StatusOK || initial["exists"] != false {
+		t.Fatalf("initial template read = %d %v", status, initial)
+	}
+
+	body := `{"document":{"service":"alpha","display_name":"Alpha","default_locale":"pt-BR","templates":{"login":{"email":{"pt-BR":{"from_name":"Alpha","subject":"Seu código","text":"Seu código é {{.code}}."}},"whatsapp":{"pt-BR":{"template_name":"auth_code_pt","language":"pt_BR","code_expiration_minutes":10,"text":"Seu código é {{.code}}."}}}}}}`
+	status, saved, _ := doRequest(t, h, "PUT", "/hedwig/console/api/templates/alpha", body, testAdminToken)
+	if status != http.StatusOK || saved["saved"] != true {
+		t.Fatalf("save template = %d %v", status, saved)
+	}
+	if _, _, err := manager.ResolveEmail("alpha", "login", "pt-BR"); err != nil {
+		t.Fatalf("saved template not available to live resolver: %v", err)
+	}
+
+	status, loaded, _ := doRequest(t, h, "GET", "/hedwig/console/api/templates/alpha", "", testAdminToken)
+	if status != http.StatusOK || loaded["exists"] != true {
+		t.Fatalf("saved template read = %d %v", status, loaded)
+	}
+
+	status, deleted, _ := doRequest(t, h, "DELETE", "/hedwig/console/api/templates/alpha", "", testAdminToken)
+	if status != http.StatusOK || deleted["deleted"] != true {
+		t.Fatalf("delete template = %d %v", status, deleted)
+	}
+	if _, _, err := manager.ResolveEmail("alpha", "login", "pt-BR"); !errors.Is(err, core.ErrTemplateNotFound) {
+		t.Fatalf("deleted template remained in live catalog: %v", err)
+	}
+}

@@ -127,6 +127,37 @@ type TemplateResolver interface {
 	ResolveWhatsApp(service, tmplName, locale string) (WhatsAppTemplate, string, error)
 }
 
+// ServiceTemplateDocument is the editable, persisted template definition for one service.
+type ServiceTemplateDocument struct {
+	Service          string                             `json:"service" yaml:"service"`
+	DisplayName      string                             `json:"display_name,omitempty" yaml:"display_name,omitempty"`
+	DefaultLocale    string                             `json:"default_locale" yaml:"default_locale"`
+	WhatsAppProvider string                             `json:"whatsapp_provider,omitempty" yaml:"whatsapp_provider,omitempty"`
+	Templates        map[string]MessageTemplateDocument `json:"templates" yaml:"templates"`
+}
+
+// MessageTemplateDocument defines the email and/or WhatsApp content for one message purpose.
+type MessageTemplateDocument struct {
+	Variables []string                                  `json:"variables,omitempty" yaml:"variables,omitempty"`
+	Email     map[string]EmailTemplateLocaleDocument    `json:"email,omitempty" yaml:"email,omitempty"`
+	WhatsApp  map[string]WhatsAppTemplateLocaleDocument `json:"whatsapp,omitempty" yaml:"whatsapp,omitempty"`
+}
+
+// EmailTemplateLocaleDocument defines one localized email message.
+type EmailTemplateLocaleDocument struct {
+	FromName string `json:"from_name" yaml:"from_name"`
+	Subject  string `json:"subject" yaml:"subject"`
+	Text     string `json:"text" yaml:"text"`
+}
+
+// WhatsAppTemplateLocaleDocument defines one localized WhatsApp message.
+type WhatsAppTemplateLocaleDocument struct {
+	TemplateName          string `json:"template_name,omitempty" yaml:"template_name,omitempty"`
+	Language              string `json:"language,omitempty" yaml:"language,omitempty"`
+	CodeExpirationMinutes int    `json:"code_expiration_minutes,omitempty" yaml:"code_expiration_minutes,omitempty"`
+	Text                  string `json:"text,omitempty" yaml:"text,omitempty"`
+}
+
 // ServiceTemplateSummary describes a service's loaded templates without exposing secrets.
 type ServiceTemplateSummary struct {
 	Service          string            `json:"service"`
@@ -162,4 +193,12 @@ type WhatsAppLocaleSummary struct {
 type CatalogInspector interface {
 	CatalogSummary() []ServiceTemplateSummary
 	ValidateYAML(service string, raw []byte) error
+}
+
+// TemplateCatalogEditor persists validated template documents and reloads the live resolver.
+type TemplateCatalogEditor interface {
+	CatalogInspector
+	ReadTemplate(service string) (ServiceTemplateDocument, bool, error)
+	SaveTemplate(service string, document ServiceTemplateDocument) error
+	DeleteTemplate(service string) error
 }

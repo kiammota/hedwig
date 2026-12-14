@@ -29,12 +29,13 @@ Certificate verification is always enforced for `starttls` and `tls`. The contai
 
 ## Templates
 
-Templates live on disk in `HEDWIG_TEMPLATES_DIR` (`/etc/hedwig/templates` in Docker Compose, mounted read-only from `./templates`; default on bare-metal is `<UserConfigDir>/hedwig/templates/`).
+Templates live on disk in `HEDWIG_TEMPLATES_DIR` (`/etc/hedwig/templates` in Docker Compose, backed by the writable `./templates` bind mount; default on bare-metal is `<UserConfigDir>/hedwig/templates/`).
 
 - One file per service, named `<service>.yaml` or `<service>.yml`.
-- Files must be world-readable (`chmod 644 templates/*.yaml`) because the container runs as non-root `appuser`.
+- The Hedwig process must be able to write to the templates directory. Docker runs as the non-root `appuser`; ensure the host directory permissions allow the container to create and replace files.
 - `templates/example.yaml.dist` and dotfiles are ignored by the loader.
-- Changes require restarting `hedwig-api` (`docker compose restart hedwig-api`), as templates are validated and compiled at startup.
+- The Web Console can create, edit, validate, and delete service template files using `HEDWIG_ADMIN_TOKEN`. Saves are validated and the active catalog is reloaded immediately, without restarting the API.
+- Changes made directly on disk outside the console are loaded on the next process start.
 
 ### Schema and limits
 

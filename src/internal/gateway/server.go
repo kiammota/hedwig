@@ -32,6 +32,7 @@ type serverOptions struct {
 	evoHealth        *evolution.HealthCache
 	now              func() time.Time
 	catalogInspector core.CatalogInspector
+	catalogEditor    core.TemplateCatalogEditor
 	consoleUsername  string
 	consolePassword  string
 	consoleDiag      ConsoleDiagnostics
@@ -45,6 +46,9 @@ func WithTemplates(t core.TemplateResolver) Option {
 		o.templates = t
 		if ci, ok := t.(core.CatalogInspector); ok {
 			o.catalogInspector = ci
+		}
+		if editor, ok := t.(core.TemplateCatalogEditor); ok {
+			o.catalogEditor = editor
 		}
 	}
 }
@@ -137,6 +141,7 @@ type server struct {
 	now              func() time.Time
 	metrics          *requestMetrics
 	catalogInspector core.CatalogInspector
+	catalogEditor    core.TemplateCatalogEditor
 	consoleSessions  *consoleSessionManager
 	consoleDiag      ConsoleDiagnostics
 	logBuffer        *ConsoleLogBuffer
@@ -177,6 +182,7 @@ func NewServer(store core.Store, limits core.Limits, adminToken string, opts ...
 		now:              cfg.now,
 		metrics:          metrics,
 		catalogInspector: cfg.catalogInspector,
+		catalogEditor:    cfg.catalogEditor,
 		consoleSessions:  newConsoleSessionManager(cfg.consoleUsername, cfg.consolePassword, cfg.now),
 		consoleDiag:      cfg.consoleDiag,
 		logBuffer:        cfg.logBuffer,
@@ -206,6 +212,9 @@ func NewServer(store core.Store, limits core.Limits, adminToken string, opts ...
 	mux.HandleFunc("GET /hedwig/console/api/overview", s.consoleOverview)
 	mux.HandleFunc("GET /hedwig/console/api/logs", s.consoleLogs)
 	mux.HandleFunc("GET /hedwig/console/api/templates", s.consoleTemplates)
+	mux.HandleFunc("GET /hedwig/console/api/templates/{service}", s.consoleGetTemplate)
+	mux.HandleFunc("PUT /hedwig/console/api/templates/{service}", s.consoleSaveTemplate)
+	mux.HandleFunc("DELETE /hedwig/console/api/templates/{service}", s.consoleDeleteTemplate)
 	mux.HandleFunc("POST /hedwig/console/api/templates/validate", s.consoleValidateTemplate)
 	mux.HandleFunc("GET /hedwig/console/api/deliveries", s.consoleListDeliveries)
 	mux.HandleFunc("GET /hedwig/console/api/deliveries/{delivery_id}", s.consoleGetDelivery)

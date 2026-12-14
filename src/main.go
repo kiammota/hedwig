@@ -122,7 +122,8 @@ func run() error {
 		"meta":      waCfg.SendingEnabled(),
 		"evolution": evoCfg.Enabled(),
 	}
-	templates.SetWhatsAppDefaults(catalog.WhatsAppDefaults{
+	templateManager := catalog.NewManager(tmplRes.Path, templates)
+	templateManager.SetWhatsAppDefaults(catalog.WhatsAppDefaults{
 		Provider:                  defaultProvider,
 		AllowDefaults:             waCfg.AllowDefaults,
 		MetaDefaultTemplate:       waCfg.MetaDefaultTemplate,
@@ -131,7 +132,7 @@ func run() error {
 		DefaultLocale:             waCfg.DefaultLocale,
 		ConfiguredProviders:       configuredProviders,
 	})
-	if err := templates.ValidateConfiguredProviders(); err != nil {
+	if err := templateManager.ValidateConfiguredProviders(); err != nil {
 		return fmt.Errorf("validate template providers: %w", err)
 	}
 
@@ -142,7 +143,7 @@ func run() error {
 	slog.Info("build type configured", "build_type", buildType)
 
 	opts := []gateway.Option{
-		gateway.WithTemplates(templates),
+		gateway.WithTemplates(templateManager),
 		gateway.WithBuildType(buildType),
 		gateway.WithConsoleLogs(consoleLogs),
 	}

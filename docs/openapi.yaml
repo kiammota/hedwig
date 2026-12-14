@@ -417,6 +417,73 @@ paths:
             application/json:
               schema: { type: object }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /hedwig/console/api/templates/{service}:
+    get:
+      operationId: consoleGetServiceTemplate
+      summary: Lê o arquivo de templates de um serviço (admin)
+      security:
+        - adminBearer: []
+      parameters:
+        - name: service
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Documento de templates e indicador de existência do arquivo
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      operationId: consoleSaveServiceTemplate
+      summary: Valida, salva e recarrega os templates de um serviço (admin)
+      security:
+        - adminBearer: []
+      parameters:
+        - name: service
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [document]
+              properties:
+                document: { type: object }
+      responses:
+        '200':
+          description: Template salvo e catálogo recarregado
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      operationId: consoleDeleteServiceTemplate
+      summary: Exclui o arquivo de templates de um serviço (admin)
+      security:
+        - adminBearer: []
+      parameters:
+        - name: service
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Arquivo excluído e catálogo recarregado
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /hedwig/console/api/templates/validate:
     post:
       operationId: consoleValidateTemplate
@@ -693,6 +760,11 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
     Unauthorized:
       description: Credencial ausente, inválida ou revogada
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Credencial válida, mas sem permissão administrativa
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }

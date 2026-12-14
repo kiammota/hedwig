@@ -15,15 +15,15 @@ Setting only one of these variables causes Hedwig to fail fast on startup. If ne
 
 ## Access tiers
 
-- **Username & password session (Read-only)**: Grants access to **Dashboard** (`/hedwig/console/api/overview`), **WhatsApp** status, **Templates** (`/hedwig/console/api/templates` and dry-run `/hedwig/console/api/templates/validate`), and **Deliveries** (`/hedwig/console/api/deliveries`).
-- **`HEDWIG_ADMIN_TOKEN` (Full admin control)**: Required to view or manage **Services** (`/hedwig/admin/services*`), view **Settings** (`/hedwig/console/api/settings`), or read `/hedwig/metrics`. When signed in with only username and password, opening Services or Settings prompts for `HEDWIG_ADMIN_TOKEN` (kept in memory for the active browser tab only).
+- **Username & password session (Read-only)**: Grants access to **Dashboard** (`/hedwig/console/api/overview`), **WhatsApp** status, the template catalog summary (`/hedwig/console/api/templates`), dry-run YAML validation, and **Deliveries** (`/hedwig/console/api/deliveries`).
+- **`HEDWIG_ADMIN_TOKEN` (Administrative access)**: Required to manage **Services**, create/edit/delete service template files (`/hedwig/console/api/templates/{service}`), view **Settings**, and read `/hedwig/metrics`. The token is kept in memory for the active browser tab only.
 
 ## Pages
 
 - **Dashboard**: API/MongoDB health, active services count, template counts, delivery status breakdown, and recent failures/reports.
 - **Services** *(requires `HEDWIG_ADMIN_TOKEN`)*: Create services (shows the `cg_live_...` key once), inspect details, rotate keys, and revoke services.
 - **WhatsApp**: Provider configuration status for **Meta Cloud API** (`phone_number_id`, `waba_id`, webhook status, Graph API version, default template) and **Evolution API v2** (connection health, `evolution_max_per_minute` ceiling, risk notice), plus recent WhatsApp deliveries.
-- **Templates**: Read-only catalog view across services/locales and a dry-run YAML validator (`POST /hedwig/console/api/templates/validate`).
+- **Templates** *(requires `HEDWIG_ADMIN_TOKEN` for editing)*: Create one YAML file per active service; add multiple message keys; configure Email (SMTP) and WhatsApp (Meta/Evolution) independently per message and locale; validate and save changes with an immediate live catalog reload. Deleting a template file does not delete its service or API key.
 - **Deliveries**: Paginated delivery table with `service`, `channel`, `status`, and `delivery_id` filters, plus a sanitized detail modal.
 - **Settings** *(requires `HEDWIG_ADMIN_TOKEN`)*: Non-secret installation diagnostics, resolved paths, operational limits, and what requires environment changes vs. console actions.
 

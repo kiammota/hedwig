@@ -73,7 +73,9 @@ func (s *server) withAuth(next http.Handler) http.Handler {
 				writeError(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
-			requiresAdminToken := strings.HasPrefix(r.URL.Path, "/hedwig/admin/") || r.URL.Path == "/hedwig/console/api/settings" || r.URL.Path == "/hedwig/metrics"
+			isTemplateValidation := r.Method == http.MethodPost && r.URL.Path == "/hedwig/console/api/templates/validate"
+			requiresTemplateAdmin := strings.HasPrefix(r.URL.Path, "/hedwig/console/api/templates/") && !isTemplateValidation
+			requiresAdminToken := strings.HasPrefix(r.URL.Path, "/hedwig/admin/") || requiresTemplateAdmin || r.URL.Path == "/hedwig/console/api/settings" || r.URL.Path == "/hedwig/metrics"
 			if requiresAdminToken && !hasAdminToken {
 				writeError(w, http.StatusForbidden, "admin token required")
 				return

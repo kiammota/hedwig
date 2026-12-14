@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -290,6 +291,123 @@ func (s *server) consoleTemplates(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+func (s *server) consoleGetTemplate(w http.ResponseWriter, r *http.Request) {
+	service := r.PathValue("service")
+	if !core.ServiceNamePattern.MatchString(service) {
+		writeError(w, http.StatusBadRequest, "invalid service slug")
+		return
+	}
+	if s.catalogEditor == nil {
+		writeError(w, http.StatusServiceUnavailable, "template editing is not available")
+		return
+	}
+	active, listErr := s.consoleServiceExists(r, service)
+	if listErr != nil {
+		writeError(w, http.StatusServiceUnavailable, "service registry unavailable")
+		return
+	}
+	if !active {
+		writeError(w, http.StatusNotFound, "active service not found")
+		return
+	}
+	document, exists, err := s.catalogEditor.ReadTemplate(service)
+	if err != nil {
+		slog.Error("console template read failed", "service", service, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to read template")
+		return
+	}
+	if !exists {
+		document = core.ServiceTemplateDocument{
+			Service:       service,
+			DefaultLocale: "pt-BR",
+			Templates:     map[string]core.MessageTemplateDocument{},
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"exists": exists, "document": document})
+}
+
+func (s *server) consoleSaveTemplate(w http.ResponseWriter, r *http.Request) {
+	service := r.PathValue("service")
+	if !core.ServiceNamePattern.MatchString(service) {
+		writeError(w, http.StatusBadRequest, "invalid service slug")
+		return
+	}
+	if s.catalogEditor == nil {
+		writeError(w, http.StatusServiceUnavailable, "template editing is not available")
+		return
+	}
+	exists, listErr := s.consoleServiceExists(r, service)
+	if listErr != nil {
+		writeError(w, http.StatusServiceUnavailable, "service registry unavailable")
+		return
+	}
+	if !exists {
+		writeError(w, http.StatusNotFound, "active service not found")
+		return
+	}
+	var req struct {
+		Document core.ServiceTemplateDocument `json:"document"`
+	}
+	if !s.readJSON(w, r, &req) {
+		return
+	}
+	if err := s.catalogEditor.SaveTemplate(service, req.Document); err != nil {
+		var validationErr *core.ValidationError
+		if errors.As(err, &validationErr) {
+			writeError(w, http.StatusBadRequest, validationErr.Message)
+			return
+		}
+		slog.Error("console template save failed", "service", service, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to save template; check template directory permissions")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"saved": true, "service": service})
+}
+
+func (s *server) consoleDeleteTemplate(w http.ResponseWriter, r *http.Request) {
+	service := r.PathValue("service")
+	if !core.ServiceNamePattern.MatchString(service) {
+		writeError(w, http.StatusBadRequest, "invalid service slug")
+		return
+	}
+	if s.catalogEditor == nil {
+		writeError(w, http.StatusServiceUnavailable, "template editing is not available")
+		return
+	}
+	exists, listErr := s.consoleServiceExists(r, service)
+	if listErr != nil {
+		writeError(w, http.StatusServiceUnavailable, "service registry unavailable")
+		return
+	}
+	if !exists {
+		writeError(w, http.StatusNotFound, "active service not found")
+		return
+	}
+	if err := s.catalogEditor.DeleteTemplate(service); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeError(w, http.StatusNotFound, "template file not found")
+			return
+		}
+		slog.Error("console template deletion failed", "service", service, "error", err)
+		writeError(w, http.StatusInternalServerError, "failed to delete template")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "service": service})
+}
+
+func (s *server) consoleServiceExists(r *http.Request, service string) (bool, error) {
+	services, err := s.services.List(r.Context())
+	if err != nil {
+		return false, err
+	}
+	for _, item := range services {
+		if item.Name == service && item.Active {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *server) consoleValidateTemplate(w http.ResponseWriter, r *http.Request) {
 	if s.catalogInspector == nil {
 		writeError(w, http.StatusServiceUnavailable, "template catalog is not available")
@@ -443,7 +561,7 @@ func (s *server) consoleSettings(w http.ResponseWriter, _ *http.Request) {
 		"management_notes": map[string]any{
 			"mutable_via_console": []string{
 				"Services (create, rotate API key, revoke)",
-				"Template YAML dry-run validation",
+				"Service templates (create, edit, validate, delete)",
 			},
 			"requires_env_or_restart": []string{
 				"Console administrator credentials (HEDWIG_CONSOLE_USERNAME / HEDWIG_CONSOLE_PASSWORD)",
@@ -451,7 +569,7 @@ func (s *server) consoleSettings(w http.ResponseWriter, _ *http.Request) {
 				"Evolution API credentials and webhook secret (HEDWIG_EVOLUTION_*)",
 				"SMTP credentials (HEDWIG_SMTP_*)",
 				"Operational limits (hedwig.toml)",
-				"On-disk template YAML files (HEDWIG_TEMPLATES_DIR)",
+				"Template directory permissions and path (HEDWIG_TEMPLATES_DIR)",
 			},
 		},
 	})

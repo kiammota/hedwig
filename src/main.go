@@ -59,9 +59,8 @@ func main() {
 
 func run() error {
 	consoleLogs := gateway.NewConsoleLogBuffer(500)
-	defaultLogger := slog.Default()
-	slog.SetDefault(slog.New(gateway.NewConsoleLogHandler(consoleLogs, defaultLogger.Handler())))
-	defer slog.SetDefault(defaultLogger)
+	outputHandler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
+	slog.SetDefault(slog.New(gateway.NewConsoleLogHandler(consoleLogs, outputHandler)))
 
 	cfgPathRes, err := config.ResolveConfigPath()
 	if err != nil {

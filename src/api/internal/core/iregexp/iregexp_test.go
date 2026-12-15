@@ -226,6 +226,79 @@ func TestUnsafeMarkupCharactersCannotBeGenerated(t *testing.T) {
 	}
 }
 
+func TestUnsafeOutputErrorAlsoMatchesNoOutput(t *testing.T) {
+	for _, pattern := range []string{`[ ]`, `HW_[0-9]{4}`} {
+		_, err := Compile(pattern)
+		if !errors.Is(err, ErrUnsafeOutput) {
+			t.Errorf("Compile(%q) = %v, want ErrUnsafeOutput", pattern, err)
+		}
+		if !errors.Is(err, ErrNoOutput) {
+			t.Errorf("Compile(%q) error %v should also match ErrNoOutput", pattern, err)
+		}
+	}
+
+	// `a?` is an optional repetition, not a literal `a?`: its non-empty
+	// generation language contains exactly "a". The empty-only form is a{0}.
+	optional, err := Compile(`a?`)
+	if err != nil {
+		t.Fatalf("Compile(a?): %v", err)
+	}
+	if got := optional.CodeSpaceSize().String(); got != "1" || !optional.Match("a") {
+		t.Fatalf("a? code-space size = %s, Match(a)=%v, want one non-empty result", got, optional.Match("a"))
+	}
+	if _, err := Compile(`a{0}`); !errors.Is(err, ErrNoOutput) {
+		t.Fatalf("Compile(a{0}) = %v, want ErrNoOutput for empty-only language", err)
+	}
+}
+
+func TestProgramReportsFilteredOutputConservatively(t *testing.T) {
+	cases := []struct {
+		pattern string
+		want    bool
+	}{
+		{pattern: `[A-Z]{6}`, want: false},
+		{pattern: `[A-Z_]{6}`, want: true},
+		{pattern: `.{1}`, want: true},
+		{pattern: `\p{L}{2}`, want: true},
+		// The removed branch does not prevent the remaining branch from
+		// generating output; FilteredOutput is intentionally conservative.
+		{pattern: `A|é`, want: true},
+	}
+	for _, test := range cases {
+		program, err := Compile(test.pattern)
+		if err != nil {
+			t.Fatalf("Compile(%q): %v", test.pattern, err)
+		}
+		if got := program.FilteredOutput(); got != test.want {
+			t.Errorf("FilteredOutput(%q) = %v, want %v", test.pattern, got, test.want)
+		}
+	}
+	var nilProgram *Program
+	if nilProgram.FilteredOutput() {
+		t.Fatal("nil Program.FilteredOutput() = true, want false")
+	}
+}
+
+func TestExactCodeSpaceSizes(t *testing.T) {
+	cases := []struct {
+		pattern string
+		want    string
+	}{
+		{pattern: `.{1}`, want: "85"},
+		{pattern: `[0-9]{6}`, want: "1000000"},
+		{pattern: `(a?){300}`, want: "256"},
+	}
+	for _, test := range cases {
+		program, err := Compile(test.pattern)
+		if err != nil {
+			t.Fatalf("Compile(%q): %v", test.pattern, err)
+		}
+		if got := program.CodeSpaceSize().String(); got != test.want {
+			t.Errorf("CodeSpaceSize(%q) = %s, want %s", test.pattern, got, test.want)
+		}
+	}
+}
+
 func TestCaretAndDollarAreLiteralIRegexpCharacters(t *testing.T) {
 	program, err := Compile("^$")
 	if err != nil {
@@ -519,7 +592,7 @@ func TestOpenQuantifierSupportsExplicitLengthAndEntropyCeiling(t *testing.T) {
 }
 
 func TestUnrankingIsBijectiveOverSmallCodeSpaces(t *testing.T) {
-	for _, pattern := range []string{`.{1}`, `[A-B]{1,2}`, `(A|B)[0-1]?`} {
+	for _, pattern := range []string{`[0-9]{1,2}`, `a|bc|d{2}`, `.{1}`, `[A-B]{1,2}`, `(A|B)[0-1]?`} {
 		program, err := Compile(pattern)
 		if err != nil {
 			t.Fatalf("Compile(%q): %v", pattern, err)

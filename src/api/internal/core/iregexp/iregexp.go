@@ -37,7 +37,9 @@ var (
 	ErrInvalidPattern = errors.New("invalid I-Regexp")
 	ErrTooComplex     = errors.New("I-Regexp exceeds the processing limits")
 	ErrNoOutput       = errors.New("I-Regexp cannot produce an allowed non-empty code")
-	ErrUnsafeOutput   = errors.New("I-Regexp requires characters outside the safe output alphabet")
+	// ErrUnsafeOutput is also an ErrNoOutput: after intersecting the expression
+	// with the safe output alphabet, no non-empty value remains.
+	ErrUnsafeOutput = fmt.Errorf("%w: expression requires characters outside the safe output alphabet", ErrNoOutput)
 )
 
 // outputAlphabet is printable ASCII excluding whitespace and characters that
@@ -61,6 +63,7 @@ type Program struct {
 	completionCounts [][]big.Int // [remaining rune count][state]
 	feasibleLengths  []int
 	spaceSize        big.Int
+	filteredOutput   bool
 }
 
 // Generate compiles pattern and returns one string accepted by the complete
@@ -179,6 +182,7 @@ func CompileContext(ctx context.Context, pattern string) (*Program, error) {
 		completionCounts: completionCounts,
 		feasibleLengths:  feasible,
 		spaceSize:        spaceSize,
+		filteredOutput:   automaton.filteredOutput,
 	}, nil
 }
 
@@ -222,8 +226,11 @@ func (p *Program) GenerateContextWithMax(ctx context.Context, random io.Reader, 
 	return p.unrankContext(ctx, rank, maxRunes)
 }
 
-// unrankContext returns the string at rank in the lexicographic code-space
-// ordering restricted to maxRunes. The rank is not modified.
+// unrankContext returns the string at rank in the code-space ordering
+// restricted to maxRunes. Strings are ordered first by increasing length,
+// then by DFA transitions in destination-state-ID order; characters within
+// each transition are ordered by ascending rune. This is a stable bijective
+// rank order, but it is not lexicographic string order. The rank is not modified.
 func (p *Program) unrankContext(ctx context.Context, rank *big.Int, maxRunes int) (string, error) {
 	if p == nil || rank == nil {
 		return "", errors.New("compiled I-Regexp rank is invalid")
@@ -344,6 +351,17 @@ func EntropyBitsForCount(count *big.Int) float64 {
 	}
 	leading := new(big.Int).Rsh(new(big.Int).Set(count), uint(shift))
 	return float64(shift) + math.Log2(float64(leading.Uint64()))
+}
+
+// FilteredOutput reports whether compilation removed any characters from
+// one or more expression character sets while intersecting them with the safe
+// output alphabet. It is a conservative diagnostic: it can be true for broad
+// constructs such as `.` or Unicode categories, and even when the removed
+// characters do not eliminate every alternative in the final language. A
+// true result means the supplied expression was narrowed, not that generation
+// is impossible; a false result means no character set was narrowed.
+func (p *Program) FilteredOutput() bool {
+	return p != nil && p.filteredOutput
 }
 
 // OutputAlphabetDescription documents the enforced generated-character set.

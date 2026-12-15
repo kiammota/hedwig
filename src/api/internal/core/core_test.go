@@ -22,6 +22,29 @@ func TestCodeGenerationProducesRegexMatch(t *testing.T) {
 	}
 }
 
+func TestAnalyzeCodeSpaceReturnsExactCountAndChannelLimit(t *testing.T) {
+	full, err := core.AnalyzeCodeSpace(context.Background(), `[0-9]{1,2}`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.Size != "110" {
+		t.Fatalf("full code space = %s, want 110", full.Size)
+	}
+	limited, err := core.AnalyzeCodeSpace(context.Background(), `[0-9]{1,2}`, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if limited.Size != "10" {
+		t.Fatalf("one-character code space = %s, want 10", limited.Size)
+	}
+	if limited.EntropyBits <= 0 {
+		t.Fatalf("entropy should be positive, got %f", limited.EntropyBits)
+	}
+	if _, err := core.AnalyzeCodeSpace(context.Background(), `A{16}`, 15); err == nil {
+		t.Fatal("expected no-output error when channel maximum is below the minimum length")
+	}
+}
+
 func TestValidCodeUsesUnicodeScalarLengthBounds(t *testing.T) {
 	for _, code := range []string{"A", "é", strings.Repeat("界", 256)} {
 		if !core.ValidCode(code) {

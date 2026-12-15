@@ -104,7 +104,7 @@ Defaults follow `os.UserConfigDir()` (`~/.config` on Linux, `~/Library/Applicati
 
 ### Limits (`hedwig.toml`)
 
-Code format and length are supplied per request with the required `regex` field. The expression uses RFC 9485 I-Regexp syntax; Hedwig generates only complete matches between 1 and 256 Unicode scalar values. Patterns are limited to 1,024 UTF-8 bytes. WhatsApp delivery keeps its provider-compatible 15-scalar-value ceiling. See the [Code generation guide](docs/code-generation.md) for syntax, examples, and processing limits.
+Code format and length are supplied per request with the required `regex` field. The expression uses RFC 9485 I-Regexp syntax; Hedwig generates only complete matches of 1–256 printable ASCII characters (without spaces). Patterns are limited to 1,024 UTF-8 bytes. WhatsApp delivery keeps its provider-compatible 15-character ceiling. See the [Code generation guide](docs/code-generation.md) for syntax, examples, and processing limits.
 
 ```toml
 [limits]

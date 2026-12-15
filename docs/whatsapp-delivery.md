@@ -21,11 +21,11 @@ Example request body:
 }
 ```
 
-The expression must generate a code of 1–15 Unicode scalar values for WhatsApp delivery. See [Code generation](code-generation.md) for the supported syntax.
+The expression must generate a code of 1–15 printable ASCII characters for WhatsApp delivery. See [Code generation](code-generation.md) for the supported syntax.
 
 2. Hedwig resolves the provider (`meta` or `evolution`) from the template entry in `HEDWIG_TEMPLATES_DIR/<service>.yaml` or installation defaults when `HEDWIG_WHATSAPP_ALLOW_DEFAULTS=true`.
 3. Hedwig checks cooldown (`send_cooldown_seconds`), per-recipient hourly cap (`send_max_per_recipient_per_hour`), and (for Evolution) the global per-minute cap (`evolution_max_per_minute`) plus cached connection health.
-4. Hedwig generates a code matching the supplied I-Regexp and stores it, creates a `pending` delivery record, and dispatches the message through the selected provider.
+4. Hedwig generates a printable-ASCII code matching the supplied I-Regexp and stores it, creates a `pending` delivery record, and dispatches the message through the selected provider.
 5. On success, Hedwig marks the delivery `accepted` and returns `delivery_id`, `provider` (`"meta"` or `"evolution"`), `sent: true`, `status: "accepted"`, and `expires_at` (never the code).
 6. The consuming service can poll `GET /hedwig/deliveries/{delivery_id}` or receive provider webhooks (`POST /hedwig/webhooks/whatsapp` for Meta, `POST /hedwig/webhooks/evolution` for Evolution) to track `sent`, `delivered`, `read`, `failed`, or `reported`.
 7. If a `failed` status webhook or Meta `DID_NOT_REQUEST_CODE` button webhook arrives, Hedwig invalidates the stored code only if its generation still matches the delivery's generation.
@@ -100,7 +100,7 @@ For `provider: evolution`, `template_name` and `language` are optional; Hedwig c
 ### Meta template requirements
 
 - Category must be `AUTHENTICATION` with an `OTP` button of `otp_type: COPY_CODE`.
-- WhatsApp authentication codes are limited to **15 Unicode scalar values**. The supplied expression must allow at least one non-empty result of 15 characters or fewer; Hedwig selects only eligible lengths and never truncates a generated value.
+- WhatsApp authentication codes are limited to **15 printable ASCII characters**. The supplied expression must allow at least one non-empty result of 15 characters or fewer; Hedwig selects only eligible lengths and never truncates a generated value.
 - Meta's Cloud API delivers authentication templates only to the user's **primary device**.
 
 ## Error handling & ambiguity

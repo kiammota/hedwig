@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"sort"
 	"strings"
@@ -36,28 +37,24 @@ var (
 	ErrInvalidPattern = errors.New("invalid I-Regexp")
 	ErrTooComplex     = errors.New("I-Regexp exceeds the processing limits")
 	ErrNoOutput       = errors.New("I-Regexp cannot produce an allowed non-empty code")
-	ErrCapacity       = errors.New("code generation capacity is temporarily exhausted")
 )
 
-// Generation is deliberately bounded. Pattern compilation and dynamic
-// feasibility analysis can allocate memory, so only a small number of
-// untrusted expressions are processed at once.
-var generationSlots = make(chan struct{}, 4)
+// outputAlphabet is the default code alphabet: printable ASCII without space.
+// Every generated code is intersected with this set during NFA construction.
+var outputAlphabet = runeSet{{low: '!', high: '~'}}
 
 // Program is an immutable deterministic automaton compiled from an I-Regexp.
 // Its methods are safe for concurrent use.
 type Program struct {
-	states          []dfaState
-	start           int
-	canFinish       [][]bool // [remaining rune count][state]
-	feasibleLengths []int
+	states           []dfaState
+	start            int
+	completionCounts [][]big.Int // [remaining rune count][state]
+	feasibleLengths  []int
+	spaceSize        big.Int
 }
 
 // Generate compiles pattern and returns one string accepted by the complete
-// I-Regexp. Length is selected uniformly from feasible lengths. At each step,
-// the next Unicode scalar is selected uniformly from all characters that keep
-// the remaining suffix feasible. crypto/rand.Int uses rejection sampling, so
-// interval cardinalities do not introduce modulo bias.
+// I-Regexp. Every distinct output string has exactly the same probability.
 func Generate(ctx context.Context, pattern string, random io.Reader) (string, error) {
 	return GenerateWithMax(ctx, pattern, random, MaxOutputRunes)
 }
@@ -68,17 +65,10 @@ func GenerateWithMax(ctx context.Context, pattern string, random io.Reader, maxR
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	select {
-	case generationSlots <- struct{}{}:
-		defer func() { <-generationSlots }()
-	default:
-		return "", ErrCapacity
-	}
-
 	if random == nil {
 		random = crand.Reader
 	}
-	program, err := CompileContext(ctx, pattern)
+	program, err := CompileCachedContext(ctx, pattern)
 	if err != nil {
 		return "", err
 	}
@@ -123,41 +113,51 @@ func CompileContext(ctx context.Context, pattern string) (*Program, error) {
 		return nil, err
 	}
 
-	canFinish := make([][]bool, MaxOutputRunes+1)
-	canFinish[0] = make([]bool, len(states))
+	completionCounts := make([][]big.Int, MaxOutputRunes+1)
+	completionCounts[0] = make([]big.Int, len(states))
 	for i := range states {
-		canFinish[0][i] = states[i].accept
+		if states[i].accept {
+			completionCounts[0][i].SetInt64(1)
+		}
 	}
 	for remaining := 1; remaining <= MaxOutputRunes; remaining++ {
-		if err := budget.consume(1); err != nil {
-			return nil, err
-		}
-		row := make([]bool, len(states))
-		previous := canFinish[remaining-1]
+		row := make([]big.Int, len(states))
+		previous := completionCounts[remaining-1]
 		for stateID := range states {
 			for _, transition := range states[stateID].transitions {
 				if err := budget.consume(1); err != nil {
 					return nil, err
 				}
-				if previous[transition.to] {
-					row[stateID] = true
-					break
+				suffixes := &previous[transition.to]
+				if suffixes.Sign() == 0 {
+					continue
 				}
+				contribution := new(big.Int).Mul(new(big.Int).SetUint64(transition.chars.cardinality()), suffixes)
+				row[stateID].Add(&row[stateID], contribution)
 			}
 		}
-		canFinish[remaining] = row
+		completionCounts[remaining] = row
 	}
 
 	feasible := make([]int, 0, MaxOutputRunes)
+	var spaceSize big.Int
 	for length := MinOutputRunes; length <= MaxOutputRunes; length++ {
-		if canFinish[length][start] {
+		count := &completionCounts[length][start]
+		if count.Sign() > 0 {
 			feasible = append(feasible, length)
+			spaceSize.Add(&spaceSize, count)
 		}
 	}
-	if len(feasible) == 0 {
+	if spaceSize.Sign() == 0 {
 		return nil, ErrNoOutput
 	}
-	return &Program{states: states, start: start, canFinish: canFinish, feasibleLengths: feasible}, nil
+	return &Program{
+		states:           states,
+		start:            start,
+		completionCounts: completionCounts,
+		feasibleLengths:  feasible,
+		spaceSize:        spaceSize,
+	}, nil
 }
 
 // GenerateContext samples an accepted string using the supplied random source.
@@ -184,16 +184,16 @@ func (p *Program) GenerateContextWithMax(ctx context.Context, random io.Reader, 
 	if maxRunes > MaxOutputRunes {
 		maxRunes = MaxOutputRunes
 	}
-	eligible := 0
-	for _, length := range p.feasibleLengths {
-		if length <= maxRunes {
-			eligible++
-		}
-	}
-	if eligible == 0 {
+
+	spaceSize := p.CodeSpaceSizeUpTo(maxRunes)
+	if spaceSize.Sign() == 0 {
 		return "", fmt.Errorf("%w: expression has no non-empty result within %d characters", ErrNoOutput, maxRunes)
 	}
-	lengthIndex, err := crand.Int(random, big.NewInt(int64(eligible)))
+
+	// A rank identifies exactly one string in the bounded language. Unranking
+	// the rank through DFA transitions makes the distribution uniform across
+	// every accepted string, including strings of different lengths.
+	rank, err := crand.Int(random, spaceSize)
 	if err != nil {
 		return "", fmt.Errorf("secure random source: %w", err)
 	}
@@ -202,15 +202,19 @@ func (p *Program) GenerateContextWithMax(ctx context.Context, random io.Reader, 
 		if candidate > maxRunes {
 			continue
 		}
-		if lengthIndex.Sign() == 0 {
+		count := &p.completionCounts[candidate][p.start]
+		if rank.Cmp(count) < 0 {
 			length = candidate
 			break
 		}
-		lengthIndex.Sub(lengthIndex, big.NewInt(1))
+		rank.Sub(rank, count)
 	}
+	if length == 0 {
+		return "", errors.New("compiled I-Regexp code-space index is invalid")
+	}
+
 	output := make([]rune, 0, length)
 	stateID := p.start
-
 	for remaining := length; remaining > 0; remaining-- {
 		select {
 		case <-ctx.Done():
@@ -218,33 +222,22 @@ func (p *Program) GenerateContextWithMax(ctx context.Context, random io.Reader, 
 		default:
 		}
 
-		var total uint64
-		for _, transition := range p.states[stateID].transitions {
-			if p.canFinish[remaining-1][transition.to] {
-				total += transition.chars.cardinality()
-			}
-		}
-		if total == 0 {
-			return "", errors.New("compiled I-Regexp has no feasible transition")
-		}
-		choice, err := crand.Int(random, new(big.Int).SetUint64(total))
-		if err != nil {
-			return "", fmt.Errorf("secure random source: %w", err)
-		}
-		index := choice.Uint64()
 		selected := false
 		for _, transition := range p.states[stateID].transitions {
-			if !p.canFinish[remaining-1][transition.to] {
+			suffixCount := &p.completionCounts[remaining-1][transition.to]
+			if suffixCount.Sign() == 0 {
 				continue
 			}
-			count := transition.chars.cardinality()
-			if index < count {
-				output = append(output, transition.chars.at(index))
+			branchCount := new(big.Int).Mul(new(big.Int).SetUint64(transition.chars.cardinality()), suffixCount)
+			if rank.Cmp(branchCount) < 0 {
+				characterIndex := new(big.Int).Quo(new(big.Int).Set(rank), suffixCount)
+				rank.Mod(rank, suffixCount)
+				output = append(output, transition.chars.at(characterIndex.Uint64()))
 				stateID = transition.to
 				selected = true
 				break
 			}
-			index -= count
+			rank.Sub(rank, branchCount)
 		}
 		if !selected {
 			return "", errors.New("compiled I-Regexp transition selection failed")
@@ -252,6 +245,65 @@ func (p *Program) GenerateContextWithMax(ctx context.Context, random io.Reader, 
 	}
 
 	return string(output), nil
+}
+
+// CodeSpaceSize returns the exact number of non-empty strings that this
+// program can generate under the default 256-rune output limit.
+func (p *Program) CodeSpaceSize() *big.Int {
+	if p == nil {
+		return new(big.Int)
+	}
+	return new(big.Int).Set(&p.spaceSize)
+}
+
+// CodeSpaceSizeUpTo returns the exact number of generated strings whose length
+// is no greater than maxRunes. The returned integer is an independent copy.
+func (p *Program) CodeSpaceSizeUpTo(maxRunes int) *big.Int {
+	result := new(big.Int)
+	if p == nil || maxRunes < MinOutputRunes {
+		return result
+	}
+	if maxRunes > MaxOutputRunes {
+		maxRunes = MaxOutputRunes
+	}
+	for _, length := range p.feasibleLengths {
+		if length > maxRunes {
+			break
+		}
+		result.Add(result, &p.completionCounts[length][p.start])
+	}
+	return result
+}
+
+// EntropyBits returns log2 of the exact generated code-space size.
+func (p *Program) EntropyBits() float64 {
+	return EntropyBitsForCount(p.CodeSpaceSize())
+}
+
+// EntropyBitsUpTo returns log2 of the code-space size up to maxRunes.
+func (p *Program) EntropyBitsUpTo(maxRunes int) float64 {
+	return EntropyBitsForCount(p.CodeSpaceSizeUpTo(maxRunes))
+}
+
+// EntropyBitsForCount returns the base-2 logarithm of a non-negative integer.
+// It retains the leading 53 bits for a stable float64 approximation even when
+// the exact code-space count is much larger than a machine integer.
+func EntropyBitsForCount(count *big.Int) float64 {
+	if count == nil || count.Sign() <= 0 {
+		return 0
+	}
+	bitLength := count.BitLen()
+	shift := bitLength - 53
+	if shift < 0 {
+		shift = 0
+	}
+	leading := new(big.Int).Rsh(new(big.Int).Set(count), uint(shift))
+	return float64(shift) + math.Log2(float64(leading.Uint64()))
+}
+
+// OutputAlphabetDescription documents the enforced generated-character set.
+func OutputAlphabetDescription() string {
+	return "ASCII printable characters U+0021–U+007E, excluding space"
 }
 
 // Match reports whether value is matched by the complete expression.
@@ -313,6 +365,7 @@ type syntaxNode struct {
 	minimum   int
 	maximum   int
 	unbounded bool
+	nullable  bool
 }
 
 type parseFrame struct {
@@ -322,13 +375,20 @@ type parseFrame struct {
 
 func finishSequence(frame *parseFrame) *syntaxNode {
 	if len(frame.sequence) == 0 {
-		return &syntaxNode{kind: nodeEmpty}
+		return &syntaxNode{kind: nodeEmpty, nullable: true}
 	}
 	if len(frame.sequence) == 1 {
 		return frame.sequence[0]
 	}
 	children := append([]*syntaxNode(nil), frame.sequence...)
-	return &syntaxNode{kind: nodeConcat, children: children}
+	nullable := true
+	for _, child := range children {
+		if !child.nullable {
+			nullable = false
+			break
+		}
+	}
+	return &syntaxNode{kind: nodeConcat, children: children, nullable: nullable}
 }
 
 func finishExpression(frame *parseFrame) *syntaxNode {
@@ -337,7 +397,14 @@ func finishExpression(frame *parseFrame) *syntaxNode {
 		return branch
 	}
 	branches := append(append([]*syntaxNode(nil), frame.branches...), branch)
-	return &syntaxNode{kind: nodeAlternate, children: branches}
+	nullable := false
+	for _, child := range branches {
+		if child.nullable {
+			nullable = true
+			break
+		}
+	}
+	return &syntaxNode{kind: nodeAlternate, children: branches, nullable: nullable}
 }
 
 func parse(pattern string, budget *workBudget) (*syntaxNode, error) {
@@ -487,12 +554,26 @@ func parseQuantifier(input []rune, index int, atom *syntaxNode) (*syntaxNode, in
 		return nil, index, fmt.Errorf("%w: range quantifier upper bound is below its lower bound", ErrInvalidPattern)
 	}
 	if minimum > MaxOutputRunes {
-		return nil, index, fmt.Errorf("%w: no result can satisfy the %d-character output limit", ErrNoOutput, MaxOutputRunes)
-	}
-	if unbounded || maximum > MaxOutputRunes {
+		if !atom.nullable {
+			return nil, index, fmt.Errorf("%w: no result can satisfy the %d-character output limit", ErrNoOutput, MaxOutputRunes)
+		}
+		// When the repeated body is nullable, at most 256 repetitions can
+		// contribute a non-empty rune to an output of at most 256 runes. Any
+		// additional required repetitions can take their empty alternative.
+		minimum = MaxOutputRunes
+		maximum = MaxOutputRunes
+		unbounded = false
+	} else if unbounded || maximum > MaxOutputRunes {
 		maximum = MaxOutputRunes
 	}
-	return &syntaxNode{kind: nodeRepeat, children: []*syntaxNode{atom}, minimum: minimum, maximum: maximum, unbounded: unbounded}, index, nil
+	return &syntaxNode{
+		kind:      nodeRepeat,
+		children:  []*syntaxNode{atom},
+		minimum:   minimum,
+		maximum:   maximum,
+		unbounded: unbounded,
+		nullable:  minimum == 0 || atom.nullable,
+	}, index, nil
 }
 
 // decimalGreater compares non-negative decimal integer tokens without parsing
@@ -514,7 +595,7 @@ func decimalGreater(left, right string) bool {
 
 // parseBound consumes the complete RFC decimal integer while saturating values
 // above the output ceiling. The syntax remains valid; generation later
-// intersects its language with the 1..256 scalar-value output range.
+// intersects its language with the printable-ASCII output alphabet and 1..256 length range.
 func parseBound(input []rune, index int) (int, int, bool) {
 	start := index
 	value := 0
@@ -569,6 +650,9 @@ func parseEscape(input []rune, index int, inClass bool) (runeSet, int, error) {
 	case '(', ')', '*', '+', '-', '.', '?', '[', '\\', ']', '^', '{', '|', '}':
 		character = next
 	default:
+		if next == 'd' {
+			return nil, index, fmt.Errorf("%w: \\d is not part of RFC 9485 I-Regexp; use [0-9] for ASCII digits or \\p{Nd} for Unicode decimal digits", ErrInvalidPattern)
+		}
 		where := "outside a character class"
 		if inClass {
 			where = "inside a character class"
@@ -919,6 +1003,32 @@ func (set runeSet) complement() runeSet {
 	return out
 }
 
+func (set runeSet) intersect(other runeSet) runeSet {
+	left := normalizeRuneSet(set)
+	right := normalizeRuneSet(other)
+	result := make(runeSet, 0)
+	for leftIndex, rightIndex := 0, 0; leftIndex < len(left) && rightIndex < len(right); {
+		a, b := left[leftIndex], right[rightIndex]
+		low := a.low
+		if b.low > low {
+			low = b.low
+		}
+		high := a.high
+		if b.high < high {
+			high = b.high
+		}
+		if low <= high {
+			result = append(result, runeRange{low: low, high: high})
+		}
+		if a.high < b.high {
+			leftIndex++
+		} else {
+			rightIndex++
+		}
+	}
+	return result
+}
+
 func (set runeSet) cardinality() uint64 {
 	var count uint64
 	for _, current := range set {
@@ -1028,7 +1138,14 @@ func buildNFA(root *syntaxNode, budget *workBudget) (*nfa, error) {
 				if err != nil {
 					return nil, err
 				}
-				machine.states[start].edges = append(machine.states[start].edges, nfaEdge{chars: node.chars, to: end})
+				// The expression is parsed as I-Regexp, then its language is
+				// intersected with the explicit output alphabet. This prevents
+				// controls, whitespace, bidi marks, and zero-width characters from
+				// ever reaching downstream delivery providers.
+				allowed := node.chars.intersect(outputAlphabet)
+				if len(allowed) > 0 {
+					machine.states[start].edges = append(machine.states[start].edges, nfaEdge{chars: allowed, to: end})
+				}
 				results = append(results, fragment{start: start, end: end})
 			case nodeConcat:
 				tasks = append(tasks, compileTask{kind: taskConcat, count: len(node.children)})

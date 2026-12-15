@@ -36,11 +36,11 @@ Hedwig checks expressions against the grammar in [RFC 9485, Section 3](https://w
 | `{m}` | Exactly `m` | `[0-9]{6}` |
 | `{m,n}` | Between `m` and `n` | `[A-Z]{3,8}` |
 | `{m,}` | At least `m` | `[A-Z]{2,}` |
-| `.` | Any Unicode scalar except CR and LF | `.{8}` |
+| `.` | Any Unicode scalar except CR and LF (then restricted by the output alphabet) | `.{8}` |
 | `\p{Lu}` | Unicode general category | `\p{Lu}{2}\p{Nd}{4}` |
 | `\P{Nd}` | Complement of a Unicode category | `\P{Nd}{3}` |
 
-Supported Unicode General Category names are `L`, `Ll`, `Lm`, `Lo`, `Lt`, `Lu`; `M`, `Mc`, `Me`, `Mn`; `N`, `Nd`, `Nl`, `No`; `P`, `Pc`, `Pd`, `Pe`, `Pf`, `Pi`, `Po`, `Ps`; `Z`, `Zl`, `Zp`, `Zs`; `S`, `Sc`, `Sk`, `Sm`, `So`; and `C`, `Cc`, `Cf`, `Cn`, `Co`. Unicode scalar values are supported; surrogate code points are excluded. The character-property tables are those provided by the Go toolchain used to build Hedwig.
+Supported Unicode General Category names are `L`, `Ll`, `Lm`, `Lo`, `Lt`, `Lu`; `M`, `Mc`, `Me`, `Mn`; `N`, `Nd`, `Nl`, `No`; `P`, `Pc`, `Pd`, `Pe`, `Pf`, `Pi`, `Po`, `Ps`; `Z`, `Zl`, `Zp`, `Zs`; `S`, `Sc`, `Sk`, `Sm`, `So`; and `C`, `Cc`, `Cf`, `Cn`, `Co`. The parser understands Unicode scalar values and excludes surrogate code points. The character-property tables are those provided by the Go toolchain used to build Hedwig. The final generated alphabet is deliberately narrower (see [Safe output alphabet](#safe-output-alphabet)).
 
 The allowed single-character escapes are `\(`, `\)`, `\*`, `\+`, `\-`, `\.`, `\?`, `\[`, `\\`, `\]`, `\^`, `\{`, `\|`, `\}`, `\n`, `\r`, and `\t`. Category escapes are `\p{...}` and `\P{...}`. In a character class, `-` may be literal at the start or end; otherwise use `\-`. Parentheses are grouping only; I-Regexp has no capture semantics. `^` and `$` are not anchors outside a character class; they are ordinary characters where allowed by the grammar. Hedwig always generates a complete string from the expression.
 
@@ -48,26 +48,36 @@ The allowed single-character escapes are `\(`, `\)`, `\*`, `\+`, `\-`, `\.`, `\?
 
 I-Regexp intentionally does not include:
 
-- `\d`, `\w`, `\s` or other multi-character shorthand escapes. Use `[0-9]` for ASCII digits or `\p{Nd}` for Unicode decimal digits.
+- `\d`, `\w`, `\s` or other multi-character shorthand escapes. `\d` errors explicitly recommend `[0-9]` for ASCII digits or `\p{Nd}` for the Unicode decimal-number category (whose generated output is still restricted to ASCII).
 - Lookahead, lookbehind, inline flags, backreferences, or capture-group semantics.
 - Character-class subtraction or Unicode block names such as `\p{IsBasicLatin}`.
 - PCRE, .NET, JavaScript, or other dialect-specific extensions.
 
 For example, `\d{6}` is invalid. Use `[0-9]{6}` instead.
 
+## Safe output alphabet
+
+Every generated code uses printable ASCII `U+0021` through `U+007E`, excluding space. This excludes control characters, all whitespace, Unicode bidi controls, zero-width characters, and non-ASCII output.
+
+The parser first validates the full I-Regexp expression. During NFA construction, each character set is intersected with the safe output alphabet. This is an explicit generation policy, not a rewrite of the submitted expression: `.` and broad Unicode categories can describe larger sets, but only their printable-ASCII members can be emitted. An expression whose language has no non-empty string after this intersection is rejected. For example, `\n`, `\p{Cn}`, and a literal `é` cannot produce a code. `\p{Nd}` can produce ASCII digits `0`–`9`, but never Arabic-Indic digits.
+
 ## Length rules
 
-Every stored or returned generated code contains between **1 and 256 Unicode scalar values**. The expression input is limited to **1,024 UTF-8 bytes**. Empty-only expressions such as `()` are rejected because they cannot produce a non-empty code.
+Every generated code contains between **1 and 256 characters**. The expression input is limited to **1,024 UTF-8 bytes**.
 
-The quantifiers `*`, `+`, `?`, and `{m,}` are interpreted as language operators. Hedwig does not expand every possible result and does not truncate an overlong result. It calculates which accepted lengths fit the applicable limit, then generates only a complete match of one of those lengths. Quantifier bounds follow the RFC decimal syntax. A lower bound above 256 cannot produce an allowed result and is rejected. Upper bounds above 256 are intersected with the global output ceiling; only complete matches of at most 256 characters can be generated.
+The quantifiers `*`, `+`, `?`, and `{m,}` are interpreted as language operators. Hedwig does not enumerate every possible result and does not truncate an overlong result. It computes exact completion counts for lengths up to the applicable limit, then generates only complete matches. A lower bound above 256 is rejected when the repeated body cannot match the empty string. If the body is nullable, required repetitions beyond 256 can be satisfied by empty matches; at most 256 repetitions can contribute a character to an allowed output. For example, `(a?){300}` can still produce non-empty strings up to the global output ceiling. Upper bounds above 256 are intersected with that ceiling.
 
-WhatsApp delivery has an additional provider-compatible limit of **15 characters**. For that endpoint, at least one accepted non-empty result of 15 characters or fewer must exist. Hedwig chooses only from eligible lengths; a result is never cut down to fit.
+WhatsApp delivery has an additional provider-compatible limit of **15 characters**. For that endpoint, at least one accepted non-empty result of 15 characters or fewer must exist. Hedwig counts only strings within that limit; a result is never cut down to fit.
 
-## Generation core and safety
+## Generation core, uniformity, and code-space entropy
 
-The implementation parses the RFC grammar with explicit stacks, builds a Thompson NFA, and determinizes it into an immutable DFA. It uses no recursive parser or generator and no match-time backtracking. It does not enumerate all possible output strings.
+The implementation parses the RFC grammar with explicit stacks, builds a Thompson NFA, intersects character edges with the safe output alphabet, and determinizes the result into an immutable DFA. It uses no recursive parser or generator and no match-time backtracking. It does not enumerate all possible output strings.
 
-Each request compiles its expression. The generator uses `crypto/rand` and rejection sampling to select an eligible length and then a valid next Unicode scalar. Selection is uniform over eligible lengths, then uniform over the available next characters that still permit an accepted suffix. This is not a promise of uniform probability across all accepted strings.
+For every remaining length and DFA state, the compiler stores the exact number of accepted suffixes as a `math/big.Int`. A transition contributes `number of characters on the edge × number of valid suffixes at the destination`. Generation samples one rank from the exact total code space and un-ranks it through the DFA. Consequently, every distinct valid string has the same probability, regardless of its length. `crypto/rand` and rejection sampling avoid modulo bias.
+
+The compiled program exposes the exact code-space size (`CodeSpaceSize` / `CodeSpaceSizeUpTo`) and its entropy in bits (`EntropyBits` / `EntropyBitsUpTo`). `core.AnalyzeCodeSpace` provides the same information to internal Go callers as a decimal string plus a `float64` bit estimate. The size is kept as a string so large counts are not rounded by JSON number consumers. This information is currently an internal core capability; the HTTP response contract is unchanged.
+
+Because the `regex` expression remains a per-request field, Hedwig compiles it on first use and reuses the immutable program from a bounded LRU cache keyed by the exact expression. Concurrent requests for the same uncached expression share one compilation. The process-wide cache retains at most 256 expressions and approximately 32 MiB of estimated compiled-program memory. At most eight cold compilations run simultaneously; additional cache misses wait with context cancellation rather than receiving a capacity error. This admission bound applies only to compilation misses: generation from already compiled programs has no global four-request semaphore.
 
 The current implementation applies these limits:
 
@@ -81,13 +91,15 @@ The current implementation applies these limits:
 | DFA interval segments accumulated during determinization | 131,072 |
 | Interval events per DFA state | 131,072 |
 | Work budget per compilation | 10,000,000 charged work units |
-| Concurrent compile-and-generate requests | 4 |
-| Generated code length | 1–256 Unicode scalar values |
-| WhatsApp generated code length | 1–15 Unicode scalar values |
+| Retained compiled-program cache | 256 entries / 32 MiB estimated memory |
+| Simultaneous cold compilations | 8 |
+| Generated code alphabet | Printable ASCII `!` through `~`, excluding space |
+| Generated code length | 1–256 characters |
+| WhatsApp generated code length | 1–15 characters |
 
-A request that exceeds the compile capacity receives `503 Service Unavailable` (with `Retry-After` on delivery endpoints). Invalid syntax, unsupported syntax, impossible non-empty output, and expressions over complexity limits are rejected with `400 Bad Request`.
+Invalid syntax, unsupported syntax, impossible non-empty output after alphabet filtering, and expressions over complexity limits are rejected with `400 Bad Request`. The previous `503` response used only for exhaustion of the global four-slot generator capacity is no longer needed.
 
-Let `P` be the UTF-8 pattern byte count, `N` the NFA state count, `D` the reachable DFA state count, `Eᵢ` the interval-event count for DFA state `i`, `T` the DFA transition count, and `R` the number of interval segments accumulated during determinization. When a Unicode category is first used, Hedwig converts the corresponding Go Unicode property tables into scalar intervals and normalizes them. If `U` is the number of scalar intervals emitted while building that category (including expansion of strided table entries, or the combined tables for `C` and `Cn`), this cold-cache step costs `O(U log U)` and is cached for later compilations. Parsing and Thompson construction are `O(P + N)`, excluding that one-time property-table preparation. For each DFA state, interval processing costs `O(Eᵢ log Eᵢ + N × Eᵢ)`: events are sorted, and each interval boundary scans an `N`-entry active-target vector and computes an epsilon closure. Subset construction can require exponentially many DFA states in the worst case, so `D`, `T`, the per-state event count, and total `R` are capped. Feasibility analysis is `O(256 × (D + T))`. Generation is bounded by 256 output steps and inspects at most the outgoing transitions of the current DFA state per step. The global work budget, state caps, event caps, and interval cap bound accepted workloads; the implementation does not claim strictly linear complexity in pattern size.
+Let `P` be the UTF-8 pattern byte count, `N` the NFA state count, `D` the reachable DFA state count, `Eᵢ` the interval-event count for DFA state `i`, `T` the DFA transition count, and `R` the number of interval segments accumulated during determinization. When a Unicode category is first used, Hedwig converts the corresponding Go Unicode property tables into scalar intervals and normalizes them. If `U` is the number of scalar intervals emitted while building that category (including expansion of strided table entries, or the combined tables for `C` and `Cn`), this cold-cache step costs `O(U log U)` and is cached for later compilations. Parsing and Thompson construction are `O(P + N)`, excluding that one-time property-table preparation. For each DFA state, interval processing costs `O(Eᵢ log Eᵢ + N × Eᵢ)`: events are sorted, and each interval boundary scans an `N`-entry active-target vector and computes an epsilon closure. Subset construction can require exponentially many DFA states in the worst case, so `D`, `T`, the per-state event count, and total `R` are capped. Completion counting performs at most `256 × T` transition visits and uses integers bounded by the maximum language size of `94^256` strings (under 1,680 bits). Generation is bounded by 256 DFA steps and performs big-integer rank arithmetic. The state caps, interval caps, work budget, output ceiling, and cache memory budget bound the retained and per-expression work; the implementation does not claim strictly linear complexity in pattern size.
 
 ## Examples
 

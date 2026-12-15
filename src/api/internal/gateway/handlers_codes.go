@@ -35,11 +35,6 @@ func (s *server) raw(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, valErr.Message)
 			return
 		}
-		if errors.Is(err, core.ErrGenerationBusy) {
-			w.Header().Set("Retry-After", "1")
-			writeError(w, http.StatusServiceUnavailable, err.Error())
-			return
-		}
 		slog.Error("code generation failed", "operation", "raw", "error", err)
 		writeError(w, http.StatusInternalServerError, "code generation failed")
 		return
@@ -62,11 +57,6 @@ func (s *server) create(w http.ResponseWriter, r *http.Request) {
 		var valErr *core.ValidationError
 		if errors.As(err, &valErr) {
 			writeError(w, http.StatusBadRequest, valErr.Message)
-			return
-		}
-		if errors.Is(err, core.ErrGenerationBusy) {
-			w.Header().Set("Retry-After", "1")
-			writeError(w, http.StatusServiceUnavailable, err.Error())
 			return
 		}
 		slog.Error("code creation failed", "operation", "create", "service", service, "error", err)

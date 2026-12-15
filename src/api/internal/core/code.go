@@ -58,7 +58,6 @@ var (
 	ErrDuplicateService   = errors.New("service already exists")
 	ErrDeliveryNotFound   = errors.New("delivery not found")
 	ErrStorageUnavailable = errors.New("storage unavailable")
-	ErrGenerationBusy     = errors.New("code generation capacity is temporarily exhausted")
 )
 
 // ValidationError represents invalid caller input (HTTP 400).
@@ -209,6 +208,13 @@ const (
 	MaxRegexBytes = iregexp.MaxPatternBytes
 )
 
+// CodeSpaceInfo describes the exact number of strings available to a code
+// generator and the corresponding entropy in bits.
+type CodeSpaceInfo struct {
+	Size        string  `json:"size"`
+	EntropyBits float64 `json:"entropy_bits"`
+}
+
 // GenerateCode generates one complete string from an RFC 9485 I-Regexp.
 func GenerateCode(ctx context.Context, expression string) (string, error) {
 	return GenerateCodeWithMaxCharacters(ctx, expression, MaxCodeLength)
@@ -221,13 +227,31 @@ func GenerateCodeWithMaxCharacters(ctx context.Context, expression string, maxCh
 	if err == nil {
 		return code, nil
 	}
-	if errors.Is(err, iregexp.ErrCapacity) {
-		return "", ErrGenerationBusy
-	}
 	if errors.Is(err, iregexp.ErrInvalidPattern) || errors.Is(err, iregexp.ErrTooComplex) || errors.Is(err, iregexp.ErrNoOutput) {
 		return "", &ValidationError{Message: err.Error()}
 	}
 	return "", err
+}
+
+// AnalyzeCodeSpace compiles or reuses an expression and reports its exact
+// output-space size plus the base-2 entropy. A maxCharacters value of zero or
+// greater than 256 uses the full code-length limit.
+func AnalyzeCodeSpace(ctx context.Context, expression string, maxCharacters int) (CodeSpaceInfo, error) {
+	if maxCharacters == 0 || maxCharacters > MaxCodeLength {
+		maxCharacters = MaxCodeLength
+	}
+	program, err := iregexp.CompileCachedContext(ctx, expression)
+	if err != nil {
+		if errors.Is(err, iregexp.ErrInvalidPattern) || errors.Is(err, iregexp.ErrTooComplex) || errors.Is(err, iregexp.ErrNoOutput) {
+			return CodeSpaceInfo{}, &ValidationError{Message: err.Error()}
+		}
+		return CodeSpaceInfo{}, err
+	}
+	count := program.CodeSpaceSizeUpTo(maxCharacters)
+	if count.Sign() == 0 {
+		return CodeSpaceInfo{}, &ValidationError{Message: fmt.Sprintf("%v: expression has no non-empty result within %d characters", iregexp.ErrNoOutput, maxCharacters)}
+	}
+	return CodeSpaceInfo{Size: count.String(), EntropyBits: iregexp.EntropyBitsForCount(count)}, nil
 }
 
 // GenerateServiceKey generates a new cg_live_ API key and its SHA-256 base64url digest.

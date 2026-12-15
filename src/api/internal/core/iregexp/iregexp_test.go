@@ -6,10 +6,12 @@ import (
 	crand "crypto/rand"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -119,8 +121,9 @@ func TestAllRFCUnicodeGeneralCategoryNamesCompile(t *testing.T) {
 		"C", "Cc", "Cf", "Cn", "Co",
 	}
 	for _, category := range categories {
-		if _, err := Compile(`\p{` + category + `}`); err != nil {
-			t.Errorf("RFC Unicode category %q did not compile: %v", category, err)
+		_, err := Compile(`\p{` + category + `}`)
+		if err != nil && !errors.Is(err, ErrNoOutput) {
+			t.Errorf("RFC Unicode category %q was rejected as invalid syntax: %v", category, err)
 		}
 	}
 }
@@ -145,7 +148,7 @@ func TestUnicodeClassesAndEscapes(t *testing.T) {
 		{pattern: `\p{L}{3}`, valid: func(s string) bool { return utf8.RuneCountInString(s) == 3 }},
 		{pattern: `[\p{Lu}0-9]{4}`, valid: func(s string) bool { return utf8.RuneCountInString(s) == 4 }},
 		{pattern: `[^0-9]{2}`, valid: func(s string) bool { return utf8.RuneCountInString(s) == 2 && !strings.ContainsAny(s, "0123456789") }},
-		{pattern: `\-\+\?\n`, valid: func(s string) bool { return s == "-+?\n" }},
+		{pattern: `\-\+\?`, valid: func(s string) bool { return s == "-+?" }},
 	}
 	for _, test := range cases {
 		program, err := Compile(test.pattern)
@@ -165,23 +168,25 @@ func TestUnicodeClassesAndEscapes(t *testing.T) {
 	}
 }
 
-func TestUnicodeGeneralCategoryCompleteness(t *testing.T) {
-	// U+10FFFF is a Unicode noncharacter and has General Category Cn.
-	for _, pattern := range []string{`\p{Cn}`, `\p{C}`, `\P{Lu}`} {
-		program, err := Compile(pattern)
-		if err != nil {
-			t.Fatalf("Compile(%q): %v", pattern, err)
-		}
-		if !program.Match("\U0010FFFF") {
-			t.Errorf("%q should match U+10FFFF", pattern)
+func TestUnicodeGeneralCategoryIsFilteredToSafeOutputAlphabet(t *testing.T) {
+	for _, pattern := range []string{`\p{Cn}`, `\p{C}`, `\p{Cf}`, `\p{Zs}`} {
+		if _, err := Compile(pattern); !errors.Is(err, ErrNoOutput) {
+			t.Errorf("Compile(%q) = %v, want ErrNoOutput after safe-alphabet filtering", pattern, err)
 		}
 	}
-	program, err := Compile(`\P{Cn}`)
+	program, err := Compile(`\P{Lu}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if program.Match("\U0010FFFF") || !program.Match("A") {
-		t.Fatal(`\P{Cn} complement is incorrect`)
+	if !program.Match("0") || program.Match("A") || program.Match(" ") || program.Match("é") {
+		t.Fatal(`\P{Lu} did not intersect its language with printable ASCII without spaces`)
+	}
+	program, err = Compile(`\P{Cn}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !program.Match("A") || program.Match("\u202E") || program.Match("\u200B") {
+		t.Fatal(`\P{Cn} produced a value outside the safe output alphabet`)
 	}
 }
 
@@ -199,20 +204,19 @@ func TestCaretAndDollarAreLiteralIRegexpCharacters(t *testing.T) {
 	}
 }
 
-func TestNonBMPUnicodeRangeGeneratesScalarValues(t *testing.T) {
-	program, err := Compile(`[😀-🙏]{1}`)
+func TestNonASCIIOutputIsRejected(t *testing.T) {
+	for _, pattern := range []string{"é", `[😀-🙏]{1}`} {
+		if _, err := Compile(pattern); !errors.Is(err, ErrNoOutput) {
+			t.Errorf("Compile(%q) = %v, want ErrNoOutput for non-ASCII-only language", pattern, err)
+		}
+	}
+	program, err := Compile(`\p{Nd}{1}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for index := 0; index < 100; index++ {
-		value, generateErr := program.GenerateContext(context.Background(), crand.Reader)
-		if generateErr != nil {
-			t.Fatal(generateErr)
-		}
-		characters := []rune(value)
-		if len(characters) != 1 || characters[0] < '😀' || characters[0] > '🙏' || !program.Match(value) {
-			t.Fatalf("generated non-BMP value %q outside requested range", value)
-		}
+	value, generateErr := program.GenerateContext(context.Background(), crand.Reader)
+	if generateErr != nil || !allIn(value, "0123456789") {
+		t.Fatalf("Unicode decimal category generated unsafe value %q, err=%v", value, generateErr)
 	}
 }
 
@@ -226,8 +230,8 @@ func TestDotExcludesLineTerminators(t *testing.T) {
 			t.Errorf("dot unexpectedly matched %q", value)
 		}
 	}
-	if !program.Match("A") || !program.Match("é") {
-		t.Fatal("dot must match non-line-terminating Unicode scalar values")
+	if !program.Match("A") || !program.Match("~") || program.Match(" ") || program.Match("é") {
+		t.Fatal("dot must be intersected with printable ASCII excluding space")
 	}
 }
 
@@ -281,11 +285,24 @@ func TestInvalidAndUnsupportedExpressions(t *testing.T) {
 	if _, err := Compile(strings.Repeat("a", MaxPatternBytes+1)); err == nil {
 		t.Fatal("oversized pattern unexpectedly succeeded")
 	}
+	if _, err := Compile(`\d{6}`); err == nil || !strings.Contains(err.Error(), "use [0-9]") {
+		t.Fatalf(`\d error should recommend [0-9], got %v`, err)
+	}
 	if _, err := Compile("()"); err != ErrNoOutput {
 		t.Fatalf("empty-only expression error = %v, want ErrNoOutput", err)
 	}
 	if _, err := Compile("A{257}"); !errors.Is(err, ErrNoOutput) {
 		t.Fatalf("expression with minimum length above 256 returned %v, want ErrNoOutput", err)
+	}
+	nullable, err := Compile(`(a?){300}`)
+	if err != nil {
+		t.Fatalf("nullable body with a large repeat bound should retain short non-empty outputs: %v", err)
+	}
+	for index := 0; index < 20; index++ {
+		value, generateErr := nullable.GenerateContext(context.Background(), crand.Reader)
+		if generateErr != nil || value == "" || len(value) > MaxOutputRunes || !nullable.Match(value) {
+			t.Fatalf("nullable large-repeat output %q, err=%v", value, generateErr)
+		}
 	}
 }
 
@@ -387,41 +404,162 @@ func TestLargeRFCQuantifierBoundsAreIntersectedWithOutputLimit(t *testing.T) {
 	}
 }
 
-func TestAcceptedLengthDistribution(t *testing.T) {
+func TestUniformDistributionAcrossDifferentLengths(t *testing.T) {
 	const samples = 5000
 	counts := map[int]int{}
 	for index := 0; index < samples; index++ {
-		value, err := Generate(context.Background(), `A|BB`, crand.Reader)
+		value, err := Generate(context.Background(), `A|[0-1]{2}`, crand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}
 		counts[utf8.RuneCountInString(value)]++
 	}
-	for _, length := range []int{1, 2} {
-		if counts[length] < 2200 || counts[length] > 2800 {
-			t.Errorf("length %d selected %d times; expected approximately uniform selection", length, counts[length])
-		}
+	if counts[1] < 800 || counts[1] > 1200 || counts[2] < 3800 || counts[2] > 4200 {
+		t.Fatalf("length distribution was %v; expected approximately 20%% one-rune and 80%% two-rune strings", counts)
 	}
 }
 
-func TestGenerationCapacityIsBounded(t *testing.T) {
-	for index := 0; index < cap(generationSlots); index++ {
-		generationSlots <- struct{}{}
+func TestExactCodeSpaceAndEntropy(t *testing.T) {
+	program, err := Compile(`A|[0-1]{2}`)
+	if err != nil {
+		t.Fatal(err)
 	}
-	defer func() {
-		for index := 0; index < cap(generationSlots); index++ {
-			<-generationSlots
-		}
+	if got := program.CodeSpaceSize().String(); got != "5" {
+		t.Fatalf("code-space size = %s, want 5", got)
+	}
+	if got, want := program.EntropyBits(), math.Log2(5); math.Abs(got-want) > 1e-12 {
+		t.Fatalf("entropy = %.12f, want %.12f", got, want)
+	}
+	if got := program.CodeSpaceSizeUpTo(1).String(); got != "1" {
+		t.Fatalf("one-character code-space size = %s, want 1", got)
+	}
+	digits, err := Compile(`[0-9]{4}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := digits.CodeSpaceSize().String(); got != "10000" {
+		t.Fatalf("four-digit code-space size = %s, want 10000", got)
+	}
+}
+
+func TestProgramCacheDeduplicatesAndBoundsEntries(t *testing.T) {
+	cache := NewProgramCache(2)
+	first, err := cache.CompileContext(context.Background(), `[0-9]{6}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := cache.CompileContext(context.Background(), `[0-9]{6}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first != again {
+		t.Fatal("same expression returned different compiled programs")
+	}
+	if _, err := cache.CompileContext(context.Background(), `A{2}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.CompileContext(context.Background(), `B{2}`); err != nil {
+		t.Fatal(err)
+	}
+	if cache.Len() > 2 {
+		t.Fatalf("cache retained %d entries, maximum is 2", cache.Len())
+	}
+}
+
+func TestOversizedProgramDoesNotEvictCachedPrograms(t *testing.T) {
+	cache := NewProgramCache(4)
+	first, err := cache.CompileContext(context.Background(), `A`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	large, err := Compile(`A{1,256}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	largeWeight := estimateProgramBytes(large)
+	if largeWeight <= cache.usedBytes {
+		t.Fatalf("expected large program weight %d to exceed cached weight %d", largeWeight, cache.usedBytes)
+	}
+	cache.maxBytes = largeWeight - 1
+
+	if _, err := cache.CompileContext(context.Background(), `A{1,256}`); err != nil {
+		t.Fatal(err)
+	}
+	again, err := cache.CompileContext(context.Background(), `A`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != first {
+		t.Fatal("an uncacheable large program evicted a smaller cached program")
+	}
+}
+
+func TestProgramCacheColdCompileWaitHonorsContext(t *testing.T) {
+	cache := NewProgramCache(2)
+	for index := 0; index < cap(cache.compileSlots); index++ {
+		cache.compileSlots <- struct{}{}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() {
+		_, err := cache.CompileContext(ctx, `A{2}`)
+		result <- err
 	}()
-	if _, err := GenerateWithMax(context.Background(), "A", crand.Reader, MaxOutputRunes); err != ErrCapacity {
-		t.Fatalf("GenerateWithMax under saturated capacity returned %v, want ErrCapacity", err)
+
+	deadline := time.After(time.Second)
+	for cache.Len() == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("cold compilation did not enter the cache")
+		default:
+			time.Sleep(time.Millisecond)
+		}
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("CompileContext error = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("CompileContext did not stop waiting after cancellation")
+	}
+	for index := 0; index < cap(cache.compileSlots); index++ {
+		<-cache.compileSlots
+	}
+	if cache.Len() != 0 {
+		t.Fatalf("canceled compile left %d cache entries", cache.Len())
 	}
 }
 
-func TestComplexUnicodePatternStopsAtWorkBudget(t *testing.T) {
-	pattern := strings.Repeat(`\p{L}`, 100)
-	if _, err := Compile(pattern); err != ErrTooComplex {
-		t.Fatalf("expected Unicode-heavy expression to exceed the work budget, got %v", err)
+func TestConcurrentCacheCompilationSharesProgram(t *testing.T) {
+	cache := NewProgramCache(4)
+	const workers = 24
+	programs := make([]*Program, workers)
+	errorsFound := make(chan error, workers)
+	var wait sync.WaitGroup
+	for index := range programs {
+		wait.Add(1)
+		go func(index int) {
+			defer wait.Done()
+			program, err := cache.CompileContext(context.Background(), `[A-Z0-9]{8}`)
+			if err != nil {
+				errorsFound <- err
+				return
+			}
+			programs[index] = program
+		}(index)
+	}
+	wait.Wait()
+	close(errorsFound)
+	for err := range errorsFound {
+		t.Fatal(err)
+	}
+	for index := 1; index < len(programs); index++ {
+		if programs[index] != programs[0] {
+			t.Fatal("concurrent cache misses did not share one compiled program")
+		}
 	}
 }
 
@@ -451,5 +589,59 @@ func FuzzCompileNeverPanics(f *testing.F) {
 			pattern = pattern[:MaxPatternBytes]
 		}
 		_, _ = Compile(pattern)
+	})
+}
+
+func TestGeneratedOutputAlwaysUsesSafeAlphabet(t *testing.T) {
+	patterns := []string{
+		`[A-Z0-9]{4}-[A-Z0-9]{4}`,
+		`.{12}`,
+		`\P{Lu}{8}`,
+		`\p{L}{4}\p{Nd}{4}`,
+	}
+	for _, pattern := range patterns {
+		program, err := Compile(pattern)
+		if err != nil {
+			t.Fatalf("Compile(%q): %v", pattern, err)
+		}
+		for sample := 0; sample < 100; sample++ {
+			value, err := program.GenerateContext(context.Background(), crand.Reader)
+			if err != nil {
+				t.Fatalf("Generate(%q): %v", pattern, err)
+			}
+			if !program.Match(value) {
+				t.Fatalf("generated value %q does not match %q", value, pattern)
+			}
+			for _, character := range value {
+				if character < '!' || character > '~' {
+					t.Fatalf("generated unsafe rune U+%04X for %q", character, pattern)
+				}
+			}
+		}
+	}
+}
+
+func FuzzGeneratedOutputMatchesCompiledProgram(f *testing.F) {
+	for _, seed := range []string{`[0-9]{6}`, `[A-Z0-9]{4}-[A-Z0-9]{4}`, `(A|B){1,4}`, `\p{Nd}{2}`} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, pattern string) {
+		if len(pattern) > MaxPatternBytes {
+			return
+		}
+		program, err := Compile(pattern)
+		if err != nil {
+			return
+		}
+		value, err := program.GenerateContext(context.Background(), crand.Reader)
+		if err != nil {
+			t.Fatalf("compiled program failed to generate: %v", err)
+		}
+		if !program.Match(value) {
+			t.Fatalf("generated value %q does not match expression %q", value, pattern)
+		}
+		if len(value) == 0 || len(value) > MaxOutputRunes || !allIn(value, "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~") {
+			t.Fatalf("generated output %q violates output constraints", value)
+		}
 	})
 }

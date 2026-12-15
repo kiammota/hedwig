@@ -83,8 +83,10 @@ export async function renderSettingsPage(container) {
           <h2 class="card-title">Operational Limits</h2>
         </div>
         <div class="kv-list">
-          <div class="kv-key">Code Digits (min / max)</div>
-          <div class="kv-val mono">${escapeHTML(limits.min_digits)} / ${escapeHTML(limits.max_digits)}</div>
+          <div class="kv-key">Code Length (characters)</div>
+          <div class="kv-val mono">${escapeHTML(data.code_generation?.min_characters ?? 1)}–${escapeHTML(data.code_generation?.max_characters ?? 256)}</div>
+          <div class="kv-key">Maximum Regex Size</div>
+          <div class="kv-val mono">${escapeHTML(data.code_generation?.max_regex_bytes ?? 1024)} bytes</div>
           <div class="kv-key">Max Owner Length</div>
           <div class="kv-val mono">${escapeHTML(limits.max_owner_length)}</div>
           <div class="kv-key">Max Validation Attempts</div>

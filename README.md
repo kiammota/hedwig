@@ -1,6 +1,6 @@
 # Hedwig API
 
-Self-hosted service for generating, storing, delivering (email & WhatsApp), and validating temporary single-use numeric codes.
+Self-hosted service for generating, storing, delivering (email & WhatsApp), and validating temporary single-use verification codes.
 
 ![Go](https://img.shields.io/badge/Go-00ADD8?style=flat&logo=go&logoColor=white)
 ![MongoDB](https://img.shields.io/badge/MongoDB-47A248?style=flat&logo=mongodb&logoColor=white)
@@ -18,7 +18,7 @@ Many applications need a short code to confirm an email address, a phone number,
 - API keys (`cg_live_...`) are stored only as SHA-256 hashes.
 - The bundled Docker Compose stack uses MongoDB authentication and TLS, with a separate least-privilege application account.
 - Prometheus metrics and structured JSON logs (with automatic redaction of codes, keys, and masked recipients).
-- [Kickstart guide](docs/kickstart.md), [Environment variables](docs/env.md), [Web Console guide](docs/console.md), [OpenAPI specification](docs/openapi.yaml), [Bruno collection](bruno/), [Email delivery guide](docs/email-delivery.md), and [WhatsApp delivery guide](docs/whatsapp-delivery.md).
+- [Kickstart guide](docs/kickstart.md), [Environment variables](docs/env.md), [Web Console guide](docs/console.md), [OpenAPI specification](docs/openapi.yaml), [Bruno collection](bruno/), [Email delivery guide](docs/email-delivery.md), [WhatsApp delivery guide](docs/whatsapp-delivery.md), and [Code generation guide](docs/code-generation.md).
 
 ## Quick start
 
@@ -51,10 +51,10 @@ API endpoints return JSON unless noted otherwise. The Console serves HTML, CSS, 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | `GET` | `/hedwig` | None | Health check |
-| `POST` | `/hedwig/raw` | API key | Generate a code without storing it |
-| `POST` | `/hedwig` | API key | Create or replace a stored code |
-| `POST` | `/hedwig/send/email` | API key | Generate and send a code over SMTP |
-| `POST` | `/hedwig/send/whatsapp` | API key | Generate and send a code over WhatsApp (`meta` or `evolution`); `{owner, to}` is enough |
+| `POST` | `/hedwig/raw` | API key | Generate a complete code from the required `regex` expression without storing it |
+| `POST` | `/hedwig` | API key | Create or replace a stored code using the required `regex` expression |
+| `POST` | `/hedwig/send/email` | API key | Generate and send a code over SMTP using the required `regex` expression |
+| `POST` | `/hedwig/send/whatsapp` | API key | Generate and send a code over WhatsApp (`meta` or `evolution`); `regex` is required |
 | `GET` | `/hedwig/deliveries/{delivery_id}` | API key | Check delivery status |
 | `POST` | `/hedwig/validate` | API key | Validate and consume a code |
 | `DELETE` | `/hedwig/{owner}` | API key | Delete a code |
@@ -104,10 +104,10 @@ Defaults follow `os.UserConfigDir()` (`~/.config` on Linux, `~/Library/Applicati
 
 ### Limits (`hedwig.toml`)
 
+Code format and length are supplied per request with the required `regex` field. The expression uses RFC 9485 I-Regexp syntax; Hedwig generates only complete matches between 1 and 256 Unicode scalar values. Patterns are limited to 1,024 UTF-8 bytes. WhatsApp delivery keeps its provider-compatible 15-scalar-value ceiling. See the [Code generation guide](docs/code-generation.md) for syntax, examples, and processing limits.
+
 ```toml
 [limits]
-min_digits = 6
-max_digits = 128
 max_owner_length = 4096
 max_attempts = 5
 default_expiration_seconds = 300
@@ -117,6 +117,8 @@ send_cooldown_seconds = 60
 send_max_per_recipient_per_hour = 5
 evolution_max_per_minute = 30
 ```
+
+Older `min_digits` and `max_digits` entries are ignored when an existing `hedwig.toml` is loaded. Remove them when convenient; they no longer control code generation.
 
 ### Observability & Metrics
 
@@ -163,7 +165,7 @@ With `HEDWIG_WHATSAPP_ALLOW_DEFAULTS=true` (default), a service file is optional
 curl -X POST http://localhost:3060/hedwig/send/whatsapp \
   -H "Authorization: Bearer $SERVICE_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"owner":"user-123","to":"+5511999990001"}'
+  -d '{"owner":"user-123","to":"+5511999990001","regex":"[0-9]{6}"}'
 ```
 
 - **Evolution**: uses Hedwig's built-in verification message (`en` / `pt-BR`) and `HEDWIG_DEFAULT_LOCALE` (default `en`).

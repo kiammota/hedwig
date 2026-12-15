@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,13 +12,26 @@ import (
 	"hedwig/internal/store/memory"
 )
 
-func TestCodeGenerationProducesNumericLength(t *testing.T) {
-	code, err := core.GenerateCode(128, 1, 128)
+func TestCodeGenerationProducesRegexMatch(t *testing.T) {
+	code, err := core.GenerateCode(context.Background(), `[0-9]{128}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(code) != 128 || !core.ValidNumericCode(code, 128, 128) {
+	if len(code) != 128 || !core.ValidCode(code) || !regexp.MustCompile(`^[0-9]{128}$`).MatchString(code) {
 		t.Fatalf("invalid code: %q", code)
+	}
+}
+
+func TestValidCodeUsesUnicodeScalarLengthBounds(t *testing.T) {
+	for _, code := range []string{"A", "é", strings.Repeat("界", 256)} {
+		if !core.ValidCode(code) {
+			t.Errorf("ValidCode(%q) = false, want true", code)
+		}
+	}
+	for _, code := range []string{"", strings.Repeat("x", 257), string([]byte{0xff})} {
+		if core.ValidCode(code) {
+			t.Errorf("ValidCode(%q) = true, want false", code)
+		}
 	}
 }
 
@@ -84,12 +98,12 @@ func TestCodesUseCasesCreateValidateDelete(t *testing.T) {
 	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	uc := core.NewCodes(st, core.DefaultLimits(), func() time.Time { return now })
 
-	raw, err := uc.Raw(6)
+	raw, err := uc.Raw(ctx, `[0-9]{6}`)
 	if err != nil || len(raw) != 6 {
 		t.Fatalf("Raw = %q, %v", raw, err)
 	}
 
-	created, err := uc.Create(ctx, "alpha", " user-1 ", 6, nil)
+	created, err := uc.Create(ctx, "alpha", " user-1 ", `[0-9]{6}`, nil)
 	if err != nil || created.Owner != "user-1" || len(created.Code) != 6 {
 		t.Fatalf("Create = %+v, %v", created, err)
 	}
@@ -192,12 +206,25 @@ func TestDeliveriesWhatsAppUseCases(t *testing.T) {
 	uc := core.NewDeliveries(st, st, st, res, nil, stubSender{res: core.SendResult{ProviderMessageID: "wamid.core.1"}}, core.DefaultLimits(), func() time.Time { return now })
 
 	// Expiration exceeding template code_expiration_minutes (5 * 60 = 300s) must fail with ValidationError.
+	tooLongPattern := `[0-9]{16}`
+	_, patternErr := uc.SendWhatsApp(ctx, core.SendWhatsAppInput{
+		Service:  "alpha",
+		Owner:    "u-pattern",
+		To:       "+5511999990001",
+		Regex:    tooLongPattern,
+		Template: "login",
+	})
+	var patternValErr *core.ValidationError
+	if !errors.As(patternErr, &patternValErr) {
+		t.Fatalf("expected ValidationError for a WhatsApp pattern without an eligible length, got %v", patternErr)
+	}
+
 	tooLong := 301
 	_, err := uc.SendWhatsApp(ctx, core.SendWhatsAppInput{
 		Service:           "alpha",
 		Owner:             "u1",
 		To:                "+5511999990001",
-		Digits:            6,
+		Regex:             `[0-9]{6}`,
 		ExpirationSeconds: &tooLong,
 		Template:          "login",
 	})
@@ -210,7 +237,7 @@ func TestDeliveriesWhatsAppUseCases(t *testing.T) {
 		Service:  "alpha",
 		Owner:    "u1",
 		To:       "+5511999990001",
-		Digits:   6,
+		Regex:    `[0-9]{6}`,
 		Template: "login",
 	})
 	if err != nil || out.Status != core.StatusAccepted || out.DeliveryID == "" {

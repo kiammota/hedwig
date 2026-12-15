@@ -59,8 +59,6 @@ func TestParseCustomTOMLAndOverrides(t *testing.T) {
 	content := `
 # Custom limits
 [limits]
-max_digits = 64 # inline comment
-min_digits = 4
 max_owner_length = 2_048
 max_attempts = 3
 default_expiration_seconds = 120
@@ -79,9 +77,7 @@ send_max_per_recipient_per_hour = 10
 	if created {
 		t.Fatal("expected created = false")
 	}
-	if cfg.Limits.MaxDigits != 64 ||
-		cfg.Limits.MinDigits != 4 ||
-		cfg.Limits.MaxOwnerLength != 2048 ||
+	if cfg.Limits.MaxOwnerLength != 2048 ||
 		cfg.Limits.MaxAttempts != 3 ||
 		cfg.Limits.DefaultExpirationSeconds != 120 ||
 		cfg.Limits.MaxExpirationSeconds != 86400 ||
@@ -114,18 +110,17 @@ min_digits = 6
 	if cfg.Limits.SendCooldownSeconds != 60 || cfg.Limits.SendMaxPerRecipientPerHour != 5 {
 		t.Fatalf("expected default delivery limits, got %+v", cfg.Limits)
 	}
+	if !strings.Contains(content, "max_digits") || cfg.Limits.MaxOwnerLength != Default().Limits.MaxOwnerLength {
+		t.Fatalf("legacy configuration was not safely ignored: %+v", cfg.Limits)
+	}
 }
 
 func TestInvalidTOMLRejected(t *testing.T) {
 	cases := []string{
 		"[server]\nport = 3060\n",
 		"[limits]\nport = 3060\n",
-		"[limits]\nmax_digits = 0\n",
-		"[limits]\nmin_digits = 0\n",
-		"[limits]\nmax_digits = 5\nmin_digits = 6\n",
 		"[limits]\nmax_attempts = 0\n",
 		"[limits]\ndefault_expiration_seconds = 500\nmax_expiration_seconds = 100\n",
-		"[limits]\nmax_digits = abc\n",
 		"[limits]\nsend_cooldown_seconds = 0\n",
 		"[limits]\nsend_max_per_recipient_per_hour = 0\n",
 	}

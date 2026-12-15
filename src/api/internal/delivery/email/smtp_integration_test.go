@@ -213,7 +213,7 @@ func TestSMTPIntegrationEndToEndHandlerAndValidate(t *testing.T) {
 		gateway.WithEmailSender(sender),
 	)
 
-	req, _ := http.NewRequest(http.MethodPost, "/hedwig/send/email", strings.NewReader(`{"owner":"e2e-user","to":"e2e@example.com","digits":6,"template":"login","locale":"pt-BR","variables":{"name":"Maria"}}`))
+	req, _ := http.NewRequest(http.MethodPost, "/hedwig/send/email", strings.NewReader(`{"owner":"e2e-user","to":"e2e@example.com","regex":"[0-9]{6}","template":"login","locale":"pt-BR","variables":{"name":"Maria"}}`))
 	req.Header.Set("Authorization", "Bearer "+alphaKey)
 	rec := newRecorder()
 	h.ServeHTTP(rec, req)

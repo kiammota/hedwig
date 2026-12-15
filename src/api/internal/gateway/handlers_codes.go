@@ -23,16 +23,21 @@ func (s *server) health(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) raw(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Digits int `json:"digits"`
+		Regex string `json:"regex"`
 	}
 	if !s.readJSON(w, r, &req) {
 		return
 	}
-	code, err := s.codes.Raw(req.Digits)
+	code, err := s.codes.Raw(r.Context(), req.Regex)
 	if err != nil {
 		var valErr *core.ValidationError
 		if errors.As(err, &valErr) {
 			writeError(w, http.StatusBadRequest, valErr.Message)
+			return
+		}
+		if errors.Is(err, core.ErrGenerationBusy) {
+			w.Header().Set("Retry-After", "1")
+			writeError(w, http.StatusServiceUnavailable, err.Error())
 			return
 		}
 		slog.Error("code generation failed", "operation", "raw", "error", err)
@@ -45,18 +50,23 @@ func (s *server) raw(w http.ResponseWriter, r *http.Request) {
 func (s *server) create(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Owner             string `json:"owner"`
-		Digits            int    `json:"digits"`
+		Regex             string `json:"regex"`
 		ExpirationSeconds *int   `json:"expiration_seconds,omitempty"`
 	}
 	if !s.readJSON(w, r, &req) {
 		return
 	}
 	service := serviceFromContext(r.Context())
-	item, err := s.codes.Create(r.Context(), service, req.Owner, req.Digits, req.ExpirationSeconds)
+	item, err := s.codes.Create(r.Context(), service, req.Owner, req.Regex, req.ExpirationSeconds)
 	if err != nil {
 		var valErr *core.ValidationError
 		if errors.As(err, &valErr) {
 			writeError(w, http.StatusBadRequest, valErr.Message)
+			return
+		}
+		if errors.Is(err, core.ErrGenerationBusy) {
+			w.Header().Set("Retry-After", "1")
+			writeError(w, http.StatusServiceUnavailable, err.Error())
 			return
 		}
 		slog.Error("code creation failed", "operation", "create", "service", service, "error", err)

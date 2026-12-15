@@ -1,5 +1,5 @@
 meta {
-  name: Raw 8 digits
+  name: Raw 8 numeric characters
   type: http
   seq: 1
 }
@@ -12,7 +12,7 @@ post {
 
 body:json {
   {
-    "digits": 8
+    "regex": "[0-9]{8}"
   }
 }
 
@@ -21,7 +21,7 @@ assert {
 }
 
 tests {
-  test("code has 8 numeric digits", function () {
+  test("code has 8 numeric characters", function () {
     expect(res.body.code).to.be.a("string");
     expect(res.body.code).to.match(/^[0-9]{8}$/);
   });

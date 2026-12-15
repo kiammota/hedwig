@@ -1,5 +1,5 @@
 meta {
-  name: Raw 128 digits (maximum)
+  name: Raw 128 numeric characters
   type: http
   seq: 3
 }
@@ -12,7 +12,7 @@ post {
 
 body:json {
   {
-    "digits": 128
+    "regex": "[0-9]{128}"
   }
 }
 
@@ -21,7 +21,7 @@ assert {
 }
 
 tests {
-  test("code has 128 digits", function () {
+  test("code has 128 numeric characters", function () {
     expect(res.body.code).to.match(/^[0-9]{128}$/);
   });
 }

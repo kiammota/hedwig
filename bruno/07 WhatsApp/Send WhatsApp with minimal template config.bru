@@ -1,5 +1,5 @@
 meta {
-  name: Send WhatsApp minimal (one-request)
+  name: Send WhatsApp with minimal template config (one-request)
   type: http
   seq: 4
 }
@@ -13,7 +13,8 @@ post {
 body:json {
   {
     "owner": "bruno-wa-minimal",
-    "to": "+5511999990002"
+    "to": "+5511999990002",
+    "regex": "[0-9]{6}"
   }
 }
 

@@ -4,12 +4,14 @@ Hedwig sends plain-text verification codes through an operator-configured SMTP s
 
 ## How it works
 
-1. A consuming service calls `POST /hedwig/send/email` with `owner`, `to`, `digits`, `template`, optional `locale`, and `variables`.
+1. A consuming service calls `POST /hedwig/send/email` with `owner`, `to`, `regex`, `template`, optional `locale`, and `variables`.
 2. Hedwig resolves the template for the authenticated `service` from disk (`HEDWIG_TEMPLATES_DIR/<service>.yaml`).
-3. Hedwig generates a numeric code, renders the subject and plain-text body, checks the per-owner cooldown and per-recipient hourly cap, stores the code, and sends the message over SMTP.
+3. Hedwig generates a code that matches the supplied RFC 9485 I-Regexp, renders the subject and plain-text body, checks the per-owner cooldown and per-recipient hourly cap, stores the code, and sends the message over SMTP.
 4. On `200 OK`, Hedwig returns `sent: true` and `expires_at` without returning the code. `sent: true` means the SMTP server accepted the message for delivery, not that it reached the recipient's inbox.
 5. If SMTP delivery fails (`502 Bad Gateway`), Hedwig deletes the stored code (only if its generation still matches) and releases the owner cooldown so the caller can retry.
 6. The end user submits the code to the consuming service, which verifies it via `POST /hedwig/validate`.
+
+The `regex` field is required. For example, `"regex":"[A-Z0-9]{4}-[A-Z0-9]{4}"` generates a nine-character code including the hyphen. All generated codes contain 1–256 Unicode scalar values. The expression is matched as a complete string; it is not a search pattern. See [Code generation](code-generation.md) for the supported syntax and limits.
 
 ## SMTP provider configuration
 

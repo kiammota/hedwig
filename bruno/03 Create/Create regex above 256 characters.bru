@@ -1,5 +1,5 @@
 meta {
-  name: Create digits 129
+  name: Create regex above 256 characters
   type: http
   seq: 7
 }
@@ -13,7 +13,7 @@ post {
 body:json {
   {
     "owner": "bruno-bad",
-    "digits": 129
+    "regex": "[0-9]{257}"
   }
 }
 

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -8,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"net/mail"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
+
+	"hedwig/internal/core/iregexp"
 )
 
 // Channel identifies a code delivery channel.
@@ -55,6 +58,7 @@ var (
 	ErrDuplicateService   = errors.New("service already exists")
 	ErrDeliveryNotFound   = errors.New("delivery not found")
 	ErrStorageUnavailable = errors.New("storage unavailable")
+	ErrGenerationBusy     = errors.New("code generation capacity is temporarily exhausted")
 )
 
 // ValidationError represents invalid caller input (HTTP 400).
@@ -107,8 +111,6 @@ var (
 
 // Limits holds all configurable validation and payload limits.
 type Limits struct {
-	MaxDigits                  int
-	MinDigits                  int
 	MaxOwnerLength             int
 	MaxAttempts                int
 	DefaultExpirationSeconds   int
@@ -122,8 +124,6 @@ type Limits struct {
 // DefaultLimits returns the default operational limits.
 func DefaultLimits() Limits {
 	return Limits{
-		MaxDigits:                  128,
-		MinDigits:                  6,
 		MaxOwnerLength:             4096,
 		MaxAttempts:                5,
 		DefaultExpirationSeconds:   300,
@@ -176,36 +176,64 @@ type Delivery struct {
 	ExpiresAt         time.Time      `bson:"expires_at" json:"-"`
 }
 
-var secureRandom io.Reader = rand.Reader
+var (
+	secureRandomMu sync.RWMutex
+	secureRandom   io.Reader = rand.Reader
+)
 
-// SetSecureRandom overrides the CSPRNG reader (intended for tests) and returns a restore function.
-func SetSecureRandom(r io.Reader) func() {
-	old := secureRandom
-	secureRandom = r
-	return func() { secureRandom = old }
+// secureRandomReader returns the currently configured random source. The
+// production default is crypto/rand.Reader, which is safe for concurrent use.
+func secureRandomReader() io.Reader {
+	secureRandomMu.RLock()
+	defer secureRandomMu.RUnlock()
+	return secureRandom
 }
 
-// GenerateCode returns a cryptographically random decimal string. Leading zeros are valid.
-func GenerateCode(digits, minDigits, maxDigits int) (string, error) {
-	if digits < minDigits || digits > maxDigits {
-		return "", fmt.Errorf("digits must be between %d and %d", minDigits, maxDigits)
+// SetSecureRandom overrides the CSPRNG reader for tests and returns a restore function.
+// Tests must not change the source while unrelated test goroutines are generating values.
+func SetSecureRandom(r io.Reader) func() {
+	secureRandomMu.Lock()
+	old := secureRandom
+	secureRandom = r
+	secureRandomMu.Unlock()
+	return func() {
+		secureRandomMu.Lock()
+		secureRandom = old
+		secureRandomMu.Unlock()
 	}
-	out := make([]byte, digits)
-	ten := big.NewInt(10)
-	for i := range out {
-		n, err := rand.Int(secureRandom, ten)
-		if err != nil {
-			return "", err
-		}
-		out[i] = '0' + byte(n.Int64())
+}
+
+const (
+	MinCodeLength = iregexp.MinOutputRunes
+	MaxCodeLength = iregexp.MaxOutputRunes
+	MaxRegexBytes = iregexp.MaxPatternBytes
+)
+
+// GenerateCode generates one complete string from an RFC 9485 I-Regexp.
+func GenerateCode(ctx context.Context, expression string) (string, error) {
+	return GenerateCodeWithMaxCharacters(ctx, expression, MaxCodeLength)
+}
+
+// GenerateCodeWithMaxCharacters generates from the same I-Regexp language while
+// restricting eligible output lengths for channels with stricter provider limits.
+func GenerateCodeWithMaxCharacters(ctx context.Context, expression string, maxCharacters int) (string, error) {
+	code, err := iregexp.GenerateWithMax(ctx, expression, secureRandomReader(), maxCharacters)
+	if err == nil {
+		return code, nil
 	}
-	return string(out), nil
+	if errors.Is(err, iregexp.ErrCapacity) {
+		return "", ErrGenerationBusy
+	}
+	if errors.Is(err, iregexp.ErrInvalidPattern) || errors.Is(err, iregexp.ErrTooComplex) || errors.Is(err, iregexp.ErrNoOutput) {
+		return "", &ValidationError{Message: err.Error()}
+	}
+	return "", err
 }
 
 // GenerateServiceKey generates a new cg_live_ API key and its SHA-256 base64url digest.
 func GenerateServiceKey() (plain, hash string, err error) {
 	buf := make([]byte, 32)
-	if _, err = io.ReadFull(secureRandom, buf); err != nil {
+	if _, err = io.ReadFull(secureRandomReader(), buf); err != nil {
 		return "", "", err
 	}
 	plain = "cg_live_" + base64.RawURLEncoding.EncodeToString(buf)
@@ -222,7 +250,7 @@ func HashServiceKey(key string) string {
 // GenerateDeliveryID generates a unique delivery ID matching ^dl_[0-9a-f]{32}$.
 func GenerateDeliveryID() (string, error) {
 	buf := make([]byte, 16)
-	if _, err := io.ReadFull(secureRandom, buf); err != nil {
+	if _, err := io.ReadFull(secureRandomReader(), buf); err != nil {
 		return "", err
 	}
 	return "dl_" + hex.EncodeToString(buf), nil
@@ -237,14 +265,6 @@ func ValidateOwner(raw string, maxLen int) (string, error) {
 	return owner, nil
 }
 
-// ValidateDigits validates the requested digit count against limits.
-func ValidateDigits(digits, minDigits, maxDigits int) error {
-	if digits < minDigits || digits > maxDigits {
-		return &ValidationError{Message: fmt.Sprintf("digits must be between %d and %d", minDigits, maxDigits)}
-	}
-	return nil
-}
-
 // ValidateExpiration resolves and validates the expiration in seconds.
 func ValidateExpiration(raw *int, defaultExp, maxExp int) (int, error) {
 	expiration := defaultExp
@@ -257,17 +277,14 @@ func ValidateExpiration(raw *int, defaultExp, maxExp int) (int, error) {
 	return expiration, nil
 }
 
-// ValidNumericCode reports whether code is a decimal string within [minDigits, maxDigits].
-func ValidNumericCode(code string, minDigits, maxDigits int) bool {
-	if len(code) < minDigits || len(code) > maxDigits {
+// ValidCode reports whether code is a non-empty UTF-8 string of at most 256
+// Unicode scalar values.
+func ValidCode(code string) bool {
+	if !utf8.ValidString(code) {
 		return false
 	}
-	for i := 0; i < len(code); i++ {
-		if code[i] < '0' || code[i] > '9' {
-			return false
-		}
-	}
-	return true
+	length := utf8.RuneCountInString(code)
+	return length >= MinCodeLength && length <= MaxCodeLength
 }
 
 // HasControlChar reports whether s contains any ASCII control character.

@@ -1,6 +1,6 @@
 # WhatsApp Delivery
 
-Hedwig sends numeric verification codes over WhatsApp behind a single `whatsapp` channel supporting two providers:
+Hedwig sends regex-defined verification codes over WhatsApp behind a single `whatsapp` channel supporting two providers:
 
 - **`meta`**: Official **WhatsApp Business Platform (Cloud API)** (`v27.0` by default) using **copy-code authentication templates** only. Recommended for production.
 - **`evolution`**: Self-hosted **Evolution API v2** server (`POST /message/sendText/{instance}`) using the **per-instance API key** (`apikey` header). Suited for development, internal tools, and low-volume testing.
@@ -9,10 +9,23 @@ Hedwig sends numeric verification codes over WhatsApp behind a single `whatsapp`
 
 ## How it works
 
-1. A consuming service calls `POST /hedwig/send/whatsapp` with `owner` and `to` (E.164 phone number, e.g. `+5511999990001`). Optional fields: `digits` (`6`–`15`, defaults to `limits.min_digits`), `template` (defaults to `"default"`), `locale` (defaults to service `default_locale` or `HEDWIG_DEFAULT_LOCALE`), and `expiration_seconds`.
+1. A consuming service calls `POST /hedwig/send/whatsapp` with `owner`, `to` (E.164 phone number, e.g. `+5511999990001`), and the required `regex` field. Optional fields: `template` (defaults to `"default"`), `locale` (defaults to service `default_locale` or `HEDWIG_DEFAULT_LOCALE`), and `expiration_seconds`.
+
+Example request body:
+
+```json
+{
+  "owner": "user-1",
+  "to": "+5511999990001",
+  "regex": "[0-9]{6}"
+}
+```
+
+The expression must generate a code of 1–15 Unicode scalar values for WhatsApp delivery. See [Code generation](code-generation.md) for the supported syntax.
+
 2. Hedwig resolves the provider (`meta` or `evolution`) from the template entry in `HEDWIG_TEMPLATES_DIR/<service>.yaml` or installation defaults when `HEDWIG_WHATSAPP_ALLOW_DEFAULTS=true`.
 3. Hedwig checks cooldown (`send_cooldown_seconds`), per-recipient hourly cap (`send_max_per_recipient_per_hour`), and (for Evolution) the global per-minute cap (`evolution_max_per_minute`) plus cached connection health.
-4. Hedwig generates and stores the single-use code, creates a `pending` delivery record, and dispatches the message through the selected provider.
+4. Hedwig generates a code matching the supplied I-Regexp and stores it, creates a `pending` delivery record, and dispatches the message through the selected provider.
 5. On success, Hedwig marks the delivery `accepted` and returns `delivery_id`, `provider` (`"meta"` or `"evolution"`), `sent: true`, `status: "accepted"`, and `expires_at` (never the code).
 6. The consuming service can poll `GET /hedwig/deliveries/{delivery_id}` or receive provider webhooks (`POST /hedwig/webhooks/whatsapp` for Meta, `POST /hedwig/webhooks/evolution` for Evolution) to track `sent`, `delivered`, `read`, `failed`, or `reported`.
 7. If a `failed` status webhook or Meta `DID_NOT_REQUEST_CODE` button webhook arrives, Hedwig invalidates the stored code only if its generation still matches the delivery's generation.
@@ -24,7 +37,7 @@ Hedwig sends numeric verification codes over WhatsApp behind a single `whatsapp`
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `HEDWIG_WHATSAPP_PROVIDER` | auto | `meta` or `evolution`. Required if both providers are configured simultaneously |
-| `HEDWIG_WHATSAPP_ALLOW_DEFAULTS` | `true` | Allows minimal `{owner, to}` requests without per-service YAML files |
+| `HEDWIG_WHATSAPP_ALLOW_DEFAULTS` | `true` | Allows minimal `{owner, to, regex}` requests without per-service YAML files |
 | `HEDWIG_DEFAULT_LOCALE` | `en` | Fallback locale (`en` or `pt-BR` built-in messages for Evolution) |
 
 ### Meta Cloud API
@@ -39,7 +52,7 @@ Hedwig sends numeric verification codes over WhatsApp behind a single `whatsapp`
 | `HEDWIG_WHATSAPP_API_VERSION` | No | No | `v27.0` | Graph API version |
 | `HEDWIG_WHATSAPP_TIMEOUT_SECONDS` | No | No | `5` | `1`–`8` seconds (fits inside HTTP `WriteTimeout`) |
 | `HEDWIG_WHATSAPP_API_BASE_URL` | No | No | `https://graph.facebook.com` | Override for local `fakegraph` testing |
-| `HEDWIG_WHATSAPP_META_DEFAULT_TEMPLATE` | No | No | unset | Meta template name used for minimal `{owner, to}` requests |
+| `HEDWIG_WHATSAPP_META_DEFAULT_TEMPLATE` | No | No | unset | Meta template name used for minimal `{owner, to, regex}` requests |
 | `HEDWIG_WHATSAPP_META_DEFAULT_LANGUAGE` | No | No | `en_US` | Meta language code for `HEDWIG_WHATSAPP_META_DEFAULT_TEMPLATE` |
 | `HEDWIG_WHATSAPP_META_DEFAULT_CODE_EXPIRATION_MINUTES` | No | No | unset | Optional expiration floor for the default Meta template |
 
@@ -87,7 +100,7 @@ For `provider: evolution`, `template_name` and `language` are optional; Hedwig c
 ### Meta template requirements
 
 - Category must be `AUTHENTICATION` with an `OTP` button of `otp_type: COPY_CODE`.
-- Authentication codes on WhatsApp are limited to **15 characters** (`digits` up to `15`).
+- WhatsApp authentication codes are limited to **15 Unicode scalar values**. The supplied expression must allow at least one non-empty result of 15 characters or fewer; Hedwig selects only eligible lengths and never truncates a generated value.
 - Meta's Cloud API delivers authentication templates only to the user's **primary device**.
 
 ## Error handling & ambiguity

@@ -539,9 +539,12 @@ func (s *server) consoleSettings(w http.ResponseWriter, _ *http.Request) {
 		"config_source":        s.consoleDiag.ConfigSource,
 		"templates_dir":        s.consoleDiag.TemplatesDir,
 		"templates_dir_exists": s.consoleDiag.TemplatesDirExists,
+		"code_generation": map[string]any{
+			"min_characters":  core.MinCodeLength,
+			"max_characters":  core.MaxCodeLength,
+			"max_regex_bytes": core.MaxRegexBytes,
+		},
 		"limits": map[string]any{
-			"min_digits":                      s.limits.MinDigits,
-			"max_digits":                      s.limits.MaxDigits,
 			"max_owner_length":                s.limits.MaxOwnerLength,
 			"max_attempts":                    s.limits.MaxAttempts,
 			"default_expiration_seconds":      s.limits.DefaultExpirationSeconds,

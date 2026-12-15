@@ -1,7 +1,7 @@
 meta {
-  name: Raw digits missing
+  name: Raw regex above 256 characters
   type: http
-  seq: 6
+  seq: 5
 }
 
 post {
@@ -11,7 +11,9 @@ post {
 }
 
 body:json {
-  {}
+  {
+    "regex": "[0-9]{257}"
+  }
 }
 
 assert {

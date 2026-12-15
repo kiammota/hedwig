@@ -14,7 +14,7 @@ import (
 const (
 	MaxEmailTemplateVariables     = 20
 	MaxEmailTemplateVariableChars = 256
-	MaxWhatsAppCodeDigits         = 15
+	MaxWhatsAppCodeLength         = 15
 	DeliveryRecordTTL             = 7 * 24 * time.Hour
 )
 
@@ -99,7 +99,7 @@ type SendEmailInput struct {
 	Service           string
 	Owner             string
 	To                string
-	Digits            int
+	Regex             string
 	ExpirationSeconds *int
 	Template          string
 	Locale            string
@@ -123,7 +123,7 @@ type SendWhatsAppInput struct {
 	Service           string
 	Owner             string
 	To                string
-	Digits            int
+	Regex             string
 	ExpirationSeconds *int
 	Template          string
 	Locale            string
@@ -153,9 +153,6 @@ func (d *Deliveries) SendEmail(ctx context.Context, in SendEmailInput) (SendEmai
 
 	owner, err := ValidateOwner(in.Owner, d.limits.MaxOwnerLength)
 	if err != nil {
-		return SendEmailOutput{}, err
-	}
-	if err := ValidateDigits(in.Digits, d.limits.MinDigits, d.limits.MaxDigits); err != nil {
 		return SendEmailOutput{}, err
 	}
 	expiration, err := ValidateExpiration(in.ExpirationSeconds, d.limits.DefaultExpirationSeconds, d.limits.MaxExpirationSeconds)
@@ -203,7 +200,7 @@ func (d *Deliveries) SendEmail(ctx context.Context, in SendEmailInput) (SendEmai
 		}
 	}
 
-	code, err := GenerateCode(in.Digits, d.limits.MinDigits, d.limits.MaxDigits)
+	code, err := GenerateCode(ctx, in.Regex)
 	if err != nil {
 		return SendEmailOutput{}, fmt.Errorf("code generation failed: %w", err)
 	}
@@ -312,17 +309,6 @@ func (d *Deliveries) SendWhatsApp(ctx context.Context, in SendWhatsAppInput) (Se
 	if err != nil {
 		return SendWhatsAppOutput{}, err
 	}
-	digits := in.Digits
-	if digits == 0 {
-		digits = d.limits.MinDigits
-	}
-	maxWADigits := d.limits.MaxDigits
-	if maxWADigits > MaxWhatsAppCodeDigits {
-		maxWADigits = MaxWhatsAppCodeDigits
-	}
-	if err := ValidateDigits(digits, d.limits.MinDigits, maxWADigits); err != nil {
-		return SendWhatsAppOutput{}, err
-	}
 	templateName := strings.TrimSpace(in.Template)
 	if templateName == "" {
 		templateName = "default"
@@ -393,7 +379,7 @@ func (d *Deliveries) SendWhatsApp(ctx context.Context, in SendWhatsAppInput) (Se
 		}
 	}
 
-	code, err := GenerateCode(digits, d.limits.MinDigits, maxWADigits)
+	code, err := GenerateCodeWithMaxCharacters(ctx, in.Regex, MaxWhatsAppCodeLength)
 	if err != nil {
 		return SendWhatsAppOutput{}, fmt.Errorf("code generation failed: %w", err)
 	}

@@ -149,7 +149,7 @@ func TestSendWhatsAppSuccessAndDeliveryStatusLookup(t *testing.T) {
 	status, body := serviceRequest(t, h, http.MethodPost, "/hedwig/send/whatsapp", `{
 		"owner": "user@example.com",
 		"to": "+5511999990001",
-		"digits": 6,
+		"regex": "[0-9]{6}",
 		"template": "login"
 	}`)
 	if status != http.StatusOK {
@@ -213,7 +213,7 @@ func TestSendWhatsAppExpirationAlignmentAndCooldown(t *testing.T) {
 	status, body := serviceRequest(t, h, http.MethodPost, "/hedwig/send/whatsapp", `{
 		"owner": "u1",
 		"to": "+5511999990002",
-		"digits": 6,
+		"regex": "[0-9]{6}",
 		"expiration_seconds": 301,
 		"template": "login"
 	}`)
@@ -225,7 +225,7 @@ func TestSendWhatsAppExpirationAlignmentAndCooldown(t *testing.T) {
 	status, body = serviceRequest(t, h, http.MethodPost, "/hedwig/send/whatsapp", `{
 		"owner": "u1",
 		"to": "+5511999990002",
-		"digits": 6,
+		"regex": "[0-9]{6}",
 		"template": "login"
 	}`)
 	if status != http.StatusOK {
@@ -238,7 +238,7 @@ func TestSendWhatsAppExpirationAlignmentAndCooldown(t *testing.T) {
 	status, rlBody, hdr := doRequest(t, h, http.MethodPost, "/hedwig/send/whatsapp", `{
 		"owner": "u1",
 		"to": "+5511999990002",
-		"digits": 6,
+		"regex": "[0-9]{6}",
 		"template": "login"
 	}`, testAlphaKey)
 	if status != http.StatusTooManyRequests || hdr.Get("Retry-After") == "" {
@@ -295,7 +295,7 @@ func TestSendWhatsAppErrorMappingAndRollBack(t *testing.T) {
 			status, _, hdr := doRequest(t, h, http.MethodPost, "/hedwig/send/whatsapp", `{
 				"owner": "u-err",
 				"to": "+5511999990003",
-				"digits": 6,
+				"regex": "[0-9]{6}",
 				"template": "login"
 			}`, testAlphaKey)
 			if status != tc.wantStatus {
@@ -358,7 +358,7 @@ func TestWhatsAppWebhookVerifySignatureStatusAndReported(t *testing.T) {
 	status, sendResp := serviceRequest(t, h, http.MethodPost, "/hedwig/send/whatsapp", `{
 		"owner": "u-wh",
 		"to": "+5511999990004",
-		"digits": 6,
+		"regex": "[0-9]{6}",
 		"template": "login"
 	}`)
 	if status != http.StatusOK {
@@ -424,13 +424,13 @@ func TestWhatsAppWebhookVerifySignatureStatusAndReported(t *testing.T) {
 	status, _ = serviceRequest(t, h, http.MethodPost, "/hedwig/send/whatsapp", `{
 		"owner": "u-wh",
 		"to": "+5511999990004",
-		"digits": 6,
+		"regex": "[0-9]{6}",
 		"template": "login"
 	}`)
 	if status != http.StatusOK {
 		t.Fatalf("send2 = %d", status)
 	}
-	_, newCodeResp := serviceRequest(t, h, http.MethodPost, "/hedwig", `{"owner":"u-wh","digits":6}`)
+	_, newCodeResp := serviceRequest(t, h, http.MethodPost, "/hedwig", `{"owner":"u-wh","regex":"[0-9]{6}"}`)
 	newCode := newCodeResp["code"].(string)
 
 	failedMsg2 := []byte(`{
@@ -479,7 +479,7 @@ func TestWhatsAppLogsRedactCodeAndPhone(t *testing.T) {
 	status, _ := serviceRequest(t, h, http.MethodPost, "/hedwig/send/whatsapp", `{
 		"owner": "u-log",
 		"to": "`+phone+`",
-		"digits": 6,
+		"regex": "[0-9]{6}",
 		"template": "login"
 	}`)
 	if status != http.StatusOK {

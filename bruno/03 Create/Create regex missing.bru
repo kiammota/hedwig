@@ -1,18 +1,18 @@
 meta {
-  name: Raw digits 129
+  name: Create regex missing
   type: http
-  seq: 5
+  seq: 6
 }
 
 post {
-  url: {{baseUrl}}/hedwig/raw
+  url: {{baseUrl}}/hedwig
   body: json
   auth: inherit
 }
 
 body:json {
   {
-    "digits": 129
+    "owner": "bruno-bad"
   }
 }
 

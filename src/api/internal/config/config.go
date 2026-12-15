@@ -26,12 +26,6 @@ func Default() Config {
 // Validate checks all operational limits.
 func (c Config) Validate() error {
 	l := c.Limits
-	if l.MaxDigits < 1 {
-		return errors.New("limits.max_digits must be >= 1")
-	}
-	if l.MinDigits < 1 || l.MinDigits > l.MaxDigits {
-		return errors.New("limits.min_digits must be between 1 and limits.max_digits")
-	}
 	if l.MaxOwnerLength < 1 {
 		return errors.New("limits.max_owner_length must be >= 1")
 	}
@@ -187,8 +181,6 @@ func RenderTOML(cfg Config) string {
 # Only operational limits belong here. HTTP bind address uses HEDWIG_ADDR.
 
 [limits]
-max_digits = %d
-min_digits = %d
 max_owner_length = %d
 max_attempts = %d
 default_expiration_seconds = %d
@@ -198,8 +190,6 @@ send_cooldown_seconds = %d
 send_max_per_recipient_per_hour = %d
 evolution_max_per_minute = %d
 `,
-		l.MaxDigits,
-		l.MinDigits,
 		l.MaxOwnerLength,
 		l.MaxAttempts,
 		l.DefaultExpirationSeconds,
@@ -255,10 +245,9 @@ func ParseTOML(data []byte) (Config, error) {
 		}
 
 		switch key {
-		case "max_digits":
-			cfg.Limits.MaxDigits = int(val)
-		case "min_digits":
-			cfg.Limits.MinDigits = int(val)
+		case "max_digits", "min_digits":
+			// Legacy numeric-code limits are accepted and ignored so older
+			// hedwig.toml files remain loadable after the regex migration.
 		case "max_owner_length":
 			cfg.Limits.MaxOwnerLength = int(val)
 		case "max_attempts":

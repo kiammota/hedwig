@@ -66,17 +66,17 @@ curl -s -X POST http://localhost:3060/hedwig/admin/services \
 ```bash
 export API_KEY="cg_live_..."
 
-# Create a 6-digit code for user-1
+# Create a six-character numeric code for user-1
 curl -s -X POST http://localhost:3060/hedwig \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"owner":"user-1","digits":6}'
+  -d '{"owner":"user-1","regex":"[0-9]{6}"}'
 
 # Or generate and send directly over WhatsApp (when provider + defaults are configured)
 curl -s -X POST http://localhost:3060/hedwig/send/whatsapp \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"owner":"user-1","to":"+5511999990001"}'
+  -d '{"owner":"user-1","to":"+5511999990001","regex":"[0-9]{6}"}'
 
 # Validate and consume the code
 curl -s -X POST http://localhost:3060/hedwig/validate \

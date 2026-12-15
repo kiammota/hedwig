@@ -75,18 +75,18 @@ func TestHealthIsPublicAndReflectsStore(t *testing.T) {
 func TestServiceAuthenticationAndScopeIsolation(t *testing.T) {
 	store := newTestMemStore()
 	h := gateway.NewServer(store, testLimits(), testAdminToken)
-	if status, _, _ := doRequest(t, h, "POST", "/hedwig", `{"owner":"u","digits":6}`, ""); status != http.StatusUnauthorized {
+	if status, _, _ := doRequest(t, h, "POST", "/hedwig", `{"owner":"u","regex":"[0-9]{6}"}`, ""); status != http.StatusUnauthorized {
 		t.Fatalf("missing key = %d", status)
 	}
-	if status, _, _ := doRequest(t, h, "POST", "/hedwig", `{"owner":"u","digits":6}`, "invalid"); status != http.StatusUnauthorized {
+	if status, _, _ := doRequest(t, h, "POST", "/hedwig", `{"owner":"u","regex":"[0-9]{6}"}`, "invalid"); status != http.StatusUnauthorized {
 		t.Fatalf("invalid key = %d", status)
 	}
 
-	status, alpha, _ := doRequest(t, h, "POST", "/hedwig", `{"owner":"same-user","digits":12}`, testAlphaKey)
+	status, alpha, _ := doRequest(t, h, "POST", "/hedwig", `{"owner":"same-user","regex":"[0-9]{12}"}`, testAlphaKey)
 	if status != http.StatusCreated {
 		t.Fatalf("alpha create = %d %v", status, alpha)
 	}
-	status, beta, _ := doRequest(t, h, "POST", "/hedwig", `{"owner":"same-user","digits":12}`, testBetaKey)
+	status, beta, _ := doRequest(t, h, "POST", "/hedwig", `{"owner":"same-user","regex":"[0-9]{12}"}`, testBetaKey)
 	if status != http.StatusCreated {
 		t.Fatalf("beta create = %d %v", status, beta)
 	}
@@ -111,7 +111,7 @@ func TestOwnerIsTrimmedBeforeStorageAndValidation(t *testing.T) {
 	store := newTestMemStore()
 	h := gateway.NewServer(store, testLimits(), testAdminToken)
 
-	status, created := serviceRequest(t, h, "POST", "/hedwig", `{"owner":"  user:1  ","digits":8}`)
+	status, created := serviceRequest(t, h, "POST", "/hedwig", `{"owner":"  user:1  ","regex":"[0-9]{8}"}`)
 	if status != http.StatusCreated || created["owner"] != "user:1" {
 		t.Fatalf("create with padded owner = %d %v", status, created)
 	}
@@ -131,7 +131,7 @@ func TestOwnerIsTrimmedBeforeStorageAndValidation(t *testing.T) {
 
 func TestServiceCannotBeChosenInRequestBody(t *testing.T) {
 	h := gateway.NewServer(newTestMemStore(), testLimits(), testAdminToken)
-	status, result := serviceRequest(t, h, "POST", "/hedwig", `{"service":"beta","owner":"u","digits":6}`)
+	status, result := serviceRequest(t, h, "POST", "/hedwig", `{"service":"beta","owner":"u","regex":"[0-9]{6}"}`)
 	if status != http.StatusBadRequest || result["error"] == nil {
 		t.Fatalf("unexpected result: %d %v", status, result)
 	}
@@ -139,7 +139,7 @@ func TestServiceCannotBeChosenInRequestBody(t *testing.T) {
 
 func TestCreateValidateAndSingleUse(t *testing.T) {
 	h := gateway.NewServer(newTestMemStore(), testLimits(), testAdminToken)
-	status, created := serviceRequest(t, h, "POST", "/hedwig", `{"owner":"ana","digits":8}`)
+	status, created := serviceRequest(t, h, "POST", "/hedwig", `{"owner":"ana","regex":"[0-9]{8}"}`)
 	if status != http.StatusCreated {
 		t.Fatalf("create = %d %v", status, created)
 	}
@@ -156,24 +156,51 @@ func TestCreateValidateAndSingleUse(t *testing.T) {
 
 func TestRawGenerationIsAttributedToService(t *testing.T) {
 	h := gateway.NewServer(newTestMemStore(), testLimits(), testAdminToken)
-	status, result := serviceRequest(t, h, "POST", "/hedwig/raw", `{"digits":8}`)
+	status, result := serviceRequest(t, h, "POST", "/hedwig/raw", `{"regex":"[0-9]{8}"}`)
 	if status != http.StatusOK || result["service"] != "alpha" || len(result["code"].(string)) != 8 {
 		t.Fatalf("raw = %d %v", status, result)
+	}
+}
+
+func TestRawGenerationHonorsAlphanumericIRegexp(t *testing.T) {
+	h := gateway.NewServer(newTestMemStore(), testLimits(), testAdminToken)
+	pattern := `[A-Z0-9]{4}-[A-Z0-9]{4}`
+	status, result := serviceRequest(t, h, http.MethodPost, "/hedwig/raw", `{"regex":"`+pattern+`"}`)
+	if status != http.StatusOK {
+		t.Fatalf("raw generation = %d %v", status, result)
+	}
+	code, ok := result["code"].(string)
+	if !ok || !regexp.MustCompile(`^[A-Z0-9]{4}-[A-Z0-9]{4}$`).MatchString(code) {
+		t.Fatalf("generated code %q does not match requested format", code)
+	}
+}
+
+func TestRawGenerationRejectsInvalidAndOversizedIRegexp(t *testing.T) {
+	h := gateway.NewServer(newTestMemStore(), testLimits(), testAdminToken)
+	cases := []string{
+		`{"regex":"\\d+"}`,
+		`{"regex":"` + strings.Repeat("a", 1025) + `"}`,
+		`{"regex":"()"}`,
+	}
+	for _, body := range cases {
+		if status, _ := serviceRequest(t, h, http.MethodPost, "/hedwig/raw", body); status != http.StatusBadRequest {
+			t.Fatalf("raw %s = %d, want 400", body, status)
+		}
 	}
 }
 
 func TestInvalidPayloadsAndValidation(t *testing.T) {
 	h := gateway.NewServer(newTestMemStore(), testLimits(), testAdminToken)
 	for _, body := range []string{
-		`{`, `{"owner":"u"}`, `{"owner":"","digits":6}`, `{"owner":"u","digits":5}`,
-		`{"owner":"u","digits":6,"expiration_seconds":0}`, `{"owner":"u","digits":6,"expiration_seconds":99999999999}`,
-		`{"owner":"u","digits":6} {}`, `{"owner":"u","digits":6,"unexpected":true}`,
+		`{`, `{"owner":"u"}`, `{"owner":"","regex":"[0-9]{6}"}`, `{"owner":"u","regex":"[0-9]{257}"}`,
+		`{"owner":"u","regex":"[0-9]{6}","expiration_seconds":0}`, `{"owner":"u","regex":"[0-9]{6}","expiration_seconds":99999999999}`,
+		`{"owner":"u","regex":"[0-9]{6}"} {}`, `{"owner":"u","regex":"[0-9]{6}","unexpected":true}`, `{"owner":"u","digits":6}`, `{"owner":"u","regex":"[0-9]{6}","rules":{}}`,
 	} {
 		if status, _ := serviceRequest(t, h, "POST", "/hedwig", body); status != http.StatusBadRequest {
 			t.Fatalf("create %s = %d, want 400", body, status)
 		}
 	}
-	for _, body := range []string{`{"owner":"u","code":"abc123"}`, `{"owner":"u","code":"1"}`, `{"owner":"u"}`} {
+	for _, body := range []string{`{"owner":"u","code":""}`, `{"owner":"u","code":"` + strings.Repeat("x", 257) + `"}`, `{"owner":"u"}`} {
 		if status, _ := serviceRequest(t, h, "POST", "/hedwig/validate", body); status != http.StatusBadRequest {
 			t.Fatalf("validate %s = %d, want 400", body, status)
 		}
@@ -185,7 +212,7 @@ func TestWrongAttemptsAreLimitedAndResetOnReplacement(t *testing.T) {
 	limits.MaxAttempts = 2
 	store := newTestMemStore()
 	h := gateway.NewServer(store, limits, testAdminToken)
-	_, created := serviceRequest(t, h, "POST", "/hedwig", `{"owner":"lockout","digits":8}`)
+	_, created := serviceRequest(t, h, "POST", "/hedwig", `{"owner":"lockout","regex":"[0-9]{8}"}`)
 	wrong := "00000000"
 	if wrong == created["code"] {
 		wrong = "99999999"
@@ -204,10 +231,10 @@ func TestWrongAttemptsAreLimitedAndResetOnReplacement(t *testing.T) {
 func TestReplaceAndDeleteAreServiceScoped(t *testing.T) {
 	store := newTestMemStore()
 	h := gateway.NewServer(store, testLimits(), testAdminToken)
-	if status, _, _ := doRequest(t, h, "POST", "/hedwig", `{"owner":"user","digits":8}`, testAlphaKey); status != http.StatusCreated {
+	if status, _, _ := doRequest(t, h, "POST", "/hedwig", `{"owner":"user","regex":"[0-9]{8}"}`, testAlphaKey); status != http.StatusCreated {
 		t.Fatal(status)
 	}
-	if status, _, _ := doRequest(t, h, "POST", "/hedwig", `{"owner":"user","digits":8}`, testBetaKey); status != http.StatusCreated {
+	if status, _, _ := doRequest(t, h, "POST", "/hedwig", `{"owner":"user","regex":"[0-9]{8}"}`, testBetaKey); status != http.StatusCreated {
 		t.Fatal(status)
 	}
 	if status, _, _ := doRequest(t, h, "DELETE", "/hedwig/user", "", testAlphaKey); status != http.StatusNoContent {
@@ -230,7 +257,7 @@ func TestAdminServiceLifecycleAndKeyHashing(t *testing.T) {
 	if svc.KeyHash == key || svc.KeyHash != core.HashServiceKey(key) {
 		t.Fatal("service key must be stored as a digest")
 	}
-	if status, _, _ := doRequest(t, h, "POST", "/hedwig/raw", `{"digits":6}`, key); status != http.StatusOK {
+	if status, _, _ := doRequest(t, h, "POST", "/hedwig/raw", `{"regex":"[0-9]{6}"}`, key); status != http.StatusOK {
 		t.Fatalf("new key auth = %d", status)
 	}
 	status, rotated, _ := doRequest(t, h, "POST", "/hedwig/admin/services/new-service/rotate-key", "", testAdminToken)
@@ -238,16 +265,16 @@ func TestAdminServiceLifecycleAndKeyHashing(t *testing.T) {
 		t.Fatalf("rotate = %d %v", status, rotated)
 	}
 	newKey := rotated["api_key"].(string)
-	if status, _, _ := doRequest(t, h, "POST", "/hedwig/raw", `{"digits":6}`, key); status != http.StatusUnauthorized {
+	if status, _, _ := doRequest(t, h, "POST", "/hedwig/raw", `{"regex":"[0-9]{6}"}`, key); status != http.StatusUnauthorized {
 		t.Fatalf("old key after rotation = %d", status)
 	}
-	if status, _, _ := doRequest(t, h, "POST", "/hedwig/raw", `{"digits":6}`, newKey); status != http.StatusOK {
+	if status, _, _ := doRequest(t, h, "POST", "/hedwig/raw", `{"regex":"[0-9]{6}"}`, newKey); status != http.StatusOK {
 		t.Fatalf("new key after rotation = %d", status)
 	}
 	if status, _, _ := doRequest(t, h, "DELETE", "/hedwig/admin/services/new-service", "", testAdminToken); status != http.StatusNoContent {
 		t.Fatalf("revoke = %d", status)
 	}
-	if status, _, _ := doRequest(t, h, "POST", "/hedwig/raw", `{"digits":6}`, newKey); status != http.StatusUnauthorized {
+	if status, _, _ := doRequest(t, h, "POST", "/hedwig/raw", `{"regex":"[0-9]{6}"}`, newKey); status != http.StatusUnauthorized {
 		t.Fatalf("revoked key = %d", status)
 	}
 }
@@ -264,7 +291,7 @@ func TestAdminRoutesRequireAdminCredential(t *testing.T) {
 
 func TestMetricsEndpointReportsZeroInFlight(t *testing.T) {
 	h := gateway.NewServer(newTestMemStore(), testLimits(), testAdminToken)
-	if status, _ := serviceRequest(t, h, "POST", "/hedwig/raw", `{"digits":6}`); status != http.StatusOK {
+	if status, _ := serviceRequest(t, h, "POST", "/hedwig/raw", `{"regex":"[0-9]{6}"}`); status != http.StatusOK {
 		t.Fatal(status)
 	}
 	status, _, _ := doRequest(t, h, "GET", "/hedwig/metrics", "", testAdminToken)
@@ -291,7 +318,7 @@ func TestRandomSourceFailureReturnsInternalServerError(t *testing.T) {
 	restore := core.SetSecureRandom(failingReader{})
 	defer restore()
 	h := gateway.NewServer(newTestMemStore(), testLimits(), testAdminToken)
-	status, result := serviceRequest(t, h, "POST", "/hedwig/raw", `{"digits":6}`)
+	status, result := serviceRequest(t, h, "POST", "/hedwig/raw", `{"regex":"[0-9]{6}"}`)
 	if status != http.StatusInternalServerError || result["error"] == nil {
 		t.Fatalf("/hedwig/raw = %d %v", status, result)
 	}
@@ -309,7 +336,7 @@ func TestBodyLimit(t *testing.T) {
 	limits := testLimits()
 	limits.MaxBodyBytes = 64
 	h := gateway.NewServer(newTestMemStore(), limits, testAdminToken)
-	body := `{"owner":"` + strings.Repeat("x", 100) + `","digits":6}`
+	body := `{"owner":"` + strings.Repeat("x", 100) + `","regex":"[0-9]{6}"}`
 	status, _ := serviceRequest(t, h, "POST", "/hedwig", body)
 	if status != http.StatusRequestEntityTooLarge {
 		t.Fatalf("body limit = %d", status)
@@ -395,7 +422,7 @@ func TestSendEmailSuccessAndSingleUseValidation(t *testing.T) {
 	sender := &fakeSender{}
 	h := gateway.NewServer(store, testLimits(), testAdminToken, gateway.WithTemplates(testCatalog(t)), gateway.WithEmailSender(sender))
 
-	body := `{"owner":"user-123","to":"maria@example.com","digits":6,"expiration_seconds":300,"template":"login","locale":"pt-BR","variables":{"name":"Maria"}}`
+	body := `{"owner":"user-123","to":"maria@example.com","regex":"[0-9]{6}","expiration_seconds":300,"template":"login","locale":"pt-BR","variables":{"name":"Maria"}}`
 	status, res, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", body, testAlphaKey)
 	if status != http.StatusOK {
 		t.Fatalf("send = %d %v", status, res)
@@ -438,7 +465,7 @@ func TestSendEmailInvalidAddresses(t *testing.T) {
 		"maria@localhost",
 		longLocal,
 	} {
-		body := `{"owner":"u1","to":` + `"` + strings.ReplaceAll(strings.ReplaceAll(to, "\r", `\r`), "\n", `\n`) + `"` + `,"digits":6,"template":"login","variables":{"name":"Maria"}}`
+		body := `{"owner":"u1","to":` + `"` + strings.ReplaceAll(strings.ReplaceAll(to, "\r", `\r`), "\n", `\n`) + `"` + `,"regex":"[0-9]{6}","template":"login","variables":{"name":"Maria"}}`
 		status, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", body, testAlphaKey)
 		if status != http.StatusBadRequest {
 			t.Fatalf("to=%q status=%d, want 400", to, status)
@@ -453,11 +480,11 @@ func TestSendEmailVariableValidation(t *testing.T) {
 		name string
 		body string
 	}{
-		{"undeclared_key", `{"owner":"u1","to":"a@b.com","digits":6,"template":"login","variables":{"name":"A","extra":"B"}}`},
-		{"missing_key", `{"owner":"u1","to":"a@b.com","digits":6,"template":"login","variables":{}}`},
-		{"control_char", `{"owner":"u1","to":"a@b.com","digits":6,"template":"login","variables":{"name":"A\nB"}}`},
-		{"too_long", `{"owner":"u1","to":"a@b.com","digits":6,"template":"login","variables":{"name":"` + strings.Repeat("x", 257) + `"}}`},
-		{"reserved_override", `{"owner":"u1","to":"a@b.com","digits":6,"template":"login","variables":{"name":"A","code":"999999"}}`},
+		{"undeclared_key", `{"owner":"u1","to":"a@b.com","regex":"[0-9]{6}","template":"login","variables":{"name":"A","extra":"B"}}`},
+		{"missing_key", `{"owner":"u1","to":"a@b.com","regex":"[0-9]{6}","template":"login","variables":{}}`},
+		{"control_char", `{"owner":"u1","to":"a@b.com","regex":"[0-9]{6}","template":"login","variables":{"name":"A\nB"}}`},
+		{"too_long", `{"owner":"u1","to":"a@b.com","regex":"[0-9]{6}","template":"login","variables":{"name":"` + strings.Repeat("x", 257) + `"}}`},
+		{"reserved_override", `{"owner":"u1","to":"a@b.com","regex":"[0-9]{6}","template":"login","variables":{"name":"A","code":"999999"}}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -472,7 +499,7 @@ func TestSendEmailVariableValidation(t *testing.T) {
 	for i := 0; i < 21; i++ {
 		pairs = append(pairs, `"k`+string(rune('a'+i))+`":"v"`)
 	}
-	tooMany := `{"owner":"u1","to":"a@b.com","digits":6,"template":"login","variables":{` + strings.Join(pairs, ",") + `}}`
+	tooMany := `{"owner":"u1","to":"a@b.com","regex":"[0-9]{6}","template":"login","variables":{` + strings.Join(pairs, ",") + `}}`
 	if status, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", tooMany, testAlphaKey); status != http.StatusBadRequest {
 		t.Fatalf("too many vars = %d, want 400", status)
 	}
@@ -500,24 +527,24 @@ templates:
 
 	h := gateway.NewServer(newTestMemStore(), testLimits(), testAdminToken, gateway.WithTemplates(cat), gateway.WithEmailSender(&fakeSender{}))
 
-	if st, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"u","to":"a@b.com","digits":6,"template":"missing","variables":{"name":"A"}}`, testAlphaKey); st != http.StatusNotFound {
+	if st, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"u","to":"a@b.com","regex":"[0-9]{6}","template":"missing","variables":{"name":"A"}}`, testAlphaKey); st != http.StatusNotFound {
 		t.Fatalf("unknown template = %d, want 404", st)
 	}
-	if st, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"u","to":"a@b.com","digits":6,"template":"login","locale":"pt-BR","variables":{"name":"A"}}`, testAlphaKey); st != http.StatusBadRequest {
+	if st, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"u","to":"a@b.com","regex":"[0-9]{6}","template":"login","locale":"pt-BR","variables":{"name":"A"}}`, testAlphaKey); st != http.StatusBadRequest {
 		t.Fatalf("unavailable locale = %d, want 400", st)
 	}
-	if st, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"u","to":"a@b.com","digits":6,"template":"login","locale":"en","variables":{"name":"A"}}`, testBetaKey); st != http.StatusNotFound {
+	if st, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"u","to":"a@b.com","regex":"[0-9]{6}","template":"login","locale":"en","variables":{"name":"A"}}`, testBetaKey); st != http.StatusNotFound {
 		t.Fatalf("cross-service template = %d, want 404", st)
 	}
-	if st, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"u","to":"a@b.com","digits":6,"template":"login","variables":{"name":"A"}}`, ""); st != http.StatusUnauthorized {
+	if st, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"u","to":"a@b.com","regex":"[0-9]{6}","template":"login","variables":{"name":"A"}}`, ""); st != http.StatusUnauthorized {
 		t.Fatalf("unauth = %d, want 401", st)
 	}
-	if st, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"u","to":"a@b.com","digits":6,"template":"login","variables":{"name":"A"},"extra":1}`, testAlphaKey); st != http.StatusBadRequest {
+	if st, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"u","to":"a@b.com","regex":"[0-9]{6}","template":"login","variables":{"name":"A"},"extra":1}`, testAlphaKey); st != http.StatusBadRequest {
 		t.Fatalf("unknown field = %d, want 400", st)
 	}
 
 	hDisabled := gateway.NewServer(newTestMemStore(), testLimits(), testAdminToken)
-	if st, _, _ := doRequest(t, hDisabled, http.MethodPost, "/hedwig/send/email", `{"owner":"u","to":"a@b.com","digits":6,"template":"login","variables":{"name":"A"}}`, testAlphaKey); st != http.StatusServiceUnavailable {
+	if st, _, _ := doRequest(t, hDisabled, http.MethodPost, "/hedwig/send/email", `{"owner":"u","to":"a@b.com","regex":"[0-9]{6}","template":"login","variables":{"name":"A"}}`, testAlphaKey); st != http.StatusServiceUnavailable {
 		t.Fatalf("disabled = %d, want 503", st)
 	}
 }
@@ -527,7 +554,7 @@ func TestSendEmailProviderFailureRollbacksCodeAndCooldown(t *testing.T) {
 	sender := &fakeSender{err: errors.New("smtp 550 failed")}
 	h := gateway.NewServer(store, testLimits(), testAdminToken, gateway.WithTemplates(testCatalog(t)), gateway.WithEmailSender(sender))
 
-	body := `{"owner":"u1","to":"a@b.com","digits":6,"template":"login","variables":{"name":"A"}}`
+	body := `{"owner":"u1","to":"a@b.com","regex":"[0-9]{6}","template":"login","variables":{"name":"A"}}`
 	st, res, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", body, testAlphaKey)
 	if st != http.StatusBadGateway || res["sent"] != false {
 		t.Fatalf("provider failure = %d %v", st, res)
@@ -548,7 +575,7 @@ func TestSendEmailCooldownPreservesExistingCode(t *testing.T) {
 	sender := &fakeSender{}
 	h := gateway.NewServer(store, testLimits(), testAdminToken, gateway.WithTemplates(testCatalog(t)), gateway.WithEmailSender(sender))
 
-	body := `{"owner":"u1","to":"a@b.com","digits":6,"template":"login","variables":{"name":"A"}}`
+	body := `{"owner":"u1","to":"a@b.com","regex":"[0-9]{6}","template":"login","variables":{"name":"A"}}`
 	st, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", body, testAlphaKey)
 	if st != http.StatusOK {
 		t.Fatalf("first send = %d", st)
@@ -589,16 +616,16 @@ func TestSendEmailRecipientHourlyLimitCaseInsensitiveAndServiceScoped(t *testing
 		if i == 1 {
 			addr = "maria@example.com"
 		}
-		st, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"`+owner+`","to":"`+addr+`","digits":6,"template":"login","variables":{"name":"A"}}`, testAlphaKey)
+		st, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"`+owner+`","to":"`+addr+`","regex":"[0-9]{6}","template":"login","variables":{"name":"A"}}`, testAlphaKey)
 		if st != http.StatusOK {
 			t.Fatalf("send %d = %d", i+1, st)
 		}
 	}
-	st, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"o3","to":"MARIA@EXAMPLE.COM","digits":6,"template":"login","variables":{"name":"A"}}`, testAlphaKey)
+	st, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"o3","to":"MARIA@EXAMPLE.COM","regex":"[0-9]{6}","template":"login","variables":{"name":"A"}}`, testAlphaKey)
 	if st != http.StatusTooManyRequests {
 		t.Fatalf("3rd send = %d, want 429", st)
 	}
-	st, _, _ = doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"o3","to":"maria@example.com","digits":6,"template":"login","variables":{"name":"A"}}`, testBetaKey)
+	st, _, _ = doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"o3","to":"maria@example.com","regex":"[0-9]{6}","template":"login","variables":{"name":"A"}}`, testBetaKey)
 	if st != http.StatusOK {
 		t.Fatalf("beta send = %d, want 200", st)
 	}
@@ -620,7 +647,7 @@ func TestSendEmailRollbackDoesNotDeleteNewerCode(t *testing.T) {
 	}
 	h := gateway.NewServer(store, testLimits(), testAdminToken, gateway.WithTemplates(testCatalog(t)), gateway.WithEmailSender(sender))
 
-	st, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"u1","to":"a@b.com","digits":6,"template":"login","variables":{"name":"A"}}`, testAlphaKey)
+	st, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"u1","to":"a@b.com","regex":"[0-9]{6}","template":"login","variables":{"name":"A"}}`, testAlphaKey)
 	if st != http.StatusBadGateway {
 		t.Fatalf("send = %d, want 502", st)
 	}
@@ -639,7 +666,7 @@ func TestSendEmailLogsMaskAddressAndOmitCodeAndMetricsRouteIsConstant(t *testing
 	sender := &fakeSender{}
 	h := gateway.NewServer(newTestMemStore(), testLimits(), testAdminToken, gateway.WithTemplates(testCatalog(t)), gateway.WithEmailSender(sender))
 
-	st, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"u1","to":"secret.person@example.com","digits":6,"template":"login","variables":{"name":"Maria"}}`, testAlphaKey)
+	st, _, _ := doRequest(t, h, http.MethodPost, "/hedwig/send/email", `{"owner":"u1","to":"secret.person@example.com","regex":"[0-9]{6}","template":"login","variables":{"name":"Maria"}}`, testAlphaKey)
 	if st != http.StatusOK {
 		t.Fatalf("send = %d", st)
 	}

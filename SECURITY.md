@@ -22,7 +22,7 @@ Include the affected version, impact, and reproducible steps. Do not include pro
 - **Atomic validation:** a successful validation consumes a code once. Failed attempts are updated atomically; cleanup is tied to the code generation so a replacement cannot be deleted by an older validation.
 - **Cryptographic generation:** codes and service keys use `crypto/rand`.
 - **MongoDB protection:** The default Compose stack enables authentication and TLS, keeps the MongoDB port private, and gives the API a separate `readWrite` user restricted to the `hedwig` database. The optional no-TLS Compose override is for local development only.
-- **Input validation:** strict JSON decoding rejects unknown fields; configured body, owner, digits, and expiration limits are enforced.
+- **Input validation:** strict JSON decoding rejects unknown fields; configured body, owner, expiration, and RFC 9485 I-Regexp limits are enforced.
 - **Expiration:** validation checks `expires_at`; a TTL index provides asynchronous cleanup.
 - **Observability:** JSON logs and Prometheus metrics avoid logging API keys or request bodies.
 
@@ -39,4 +39,4 @@ Include the affected version, impact, and reproducible steps. Do not include pro
 
 ## Responsibility Boundaries
 
-Hedwig manages temporary numeric codes and service-consumer credentials. It does not manage end-user accounts, passwords, sessions, email/SMS delivery, or application authorization policy. Each consumer must map its `owner` values to its own trusted users/resources and protect its service API key.
+Hedwig manages temporary verification codes and service-consumer credentials. User-supplied code formats are restricted to RFC 9485 I-Regexp, compiled to a bounded deterministic automaton, and generated with a cryptographically secure random source. Pattern size, nesting, automaton states, transitions, work, concurrency, and output length are capped to limit resource consumption. It does not manage end-user accounts, passwords, sessions, email/SMS delivery, or application authorization policy. Each consumer must map its `owner` values to its own trusted users/resources and protect its service API key.

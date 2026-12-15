@@ -20,28 +20,22 @@ func NewCodes(store CodeStore, limits Limits, now func() time.Time) *Codes {
 	return &Codes{store: store, limits: limits, now: now}
 }
 
-// Raw generates a numeric code without persisting it.
-func (c *Codes) Raw(digits int) (string, error) {
-	if err := ValidateDigits(digits, c.limits.MinDigits, c.limits.MaxDigits); err != nil {
-		return "", err
-	}
-	return GenerateCode(digits, c.limits.MinDigits, c.limits.MaxDigits)
+// Raw generates a code from an RFC 9485 I-Regexp without persisting it.
+func (c *Codes) Raw(ctx context.Context, expression string) (string, error) {
+	return GenerateCode(ctx, expression)
 }
 
 // Create generates and stores a new code for (service, owner), replacing any existing one.
-func (c *Codes) Create(ctx context.Context, service, rawOwner string, digits int, expSeconds *int) (Code, error) {
+func (c *Codes) Create(ctx context.Context, service, rawOwner, expression string, expSeconds *int) (Code, error) {
 	owner, err := ValidateOwner(rawOwner, c.limits.MaxOwnerLength)
 	if err != nil {
-		return Code{}, err
-	}
-	if err := ValidateDigits(digits, c.limits.MinDigits, c.limits.MaxDigits); err != nil {
 		return Code{}, err
 	}
 	expiration, err := ValidateExpiration(expSeconds, c.limits.DefaultExpirationSeconds, c.limits.MaxExpirationSeconds)
 	if err != nil {
 		return Code{}, err
 	}
-	code, err := GenerateCode(digits, c.limits.MinDigits, c.limits.MaxDigits)
+	code, err := GenerateCode(ctx, expression)
 	if err != nil {
 		return Code{}, err
 	}
@@ -62,10 +56,10 @@ func (c *Codes) Create(ctx context.Context, service, rawOwner string, digits int
 func (c *Codes) Validate(ctx context.Context, service, rawOwner, code string) (string, bool, error) {
 	owner, err := ValidateOwner(rawOwner, c.limits.MaxOwnerLength)
 	if err != nil {
-		return "", false, &ValidationError{Message: "owner and a numeric code within configured limits are required"}
+		return "", false, &ValidationError{Message: "owner is required"}
 	}
-	if !ValidNumericCode(code, c.limits.MinDigits, c.limits.MaxDigits) {
-		return "", false, &ValidationError{Message: "owner and a numeric code within configured limits are required"}
+	if !ValidCode(code) {
+		return "", false, &ValidationError{Message: "owner and a code between 1 and 256 characters are required"}
 	}
 	valid, err := c.store.Validate(ctx, service, owner, code, c.now().UTC(), c.limits.MaxAttempts)
 	if err != nil {

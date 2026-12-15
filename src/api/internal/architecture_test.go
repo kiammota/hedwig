@@ -50,6 +50,11 @@ func isAllowedImport(pkgDir, imp string) bool {
 	}
 	switch {
 	case pkgDir == "core":
+		// The domain core may use its isolated, standard-library-only I-Regexp
+		// generator. No other internal or third-party dependency is allowed.
+		return imp == "hedwig/internal/core/iregexp"
+	case pkgDir == "core/iregexp":
+		// Keep the generator as a leaf package: standard library only.
 		return false
 	case pkgDir == "store/memory":
 		return imp == "hedwig/internal/core"

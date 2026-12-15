@@ -23,7 +23,7 @@ func (s *server) sendEmail(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Owner             string            `json:"owner"`
 		To                string            `json:"to"`
-		Digits            int               `json:"digits"`
+		Regex             string            `json:"regex"`
 		ExpirationSeconds *int              `json:"expiration_seconds,omitempty"`
 		Template          string            `json:"template"`
 		Locale            string            `json:"locale,omitempty"`
@@ -38,7 +38,7 @@ func (s *server) sendEmail(w http.ResponseWriter, r *http.Request) {
 		Service:           service,
 		Owner:             req.Owner,
 		To:                req.To,
-		Digits:            req.Digits,
+		Regex:             req.Regex,
 		ExpirationSeconds: req.ExpirationSeconds,
 		Template:          req.Template,
 		Locale:            req.Locale,
@@ -86,6 +86,11 @@ func (s *server) handleEmailError(w http.ResponseWriter, out core.SendEmailOutpu
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": rlErr.Message, "retry_after_seconds": retrySec})
 		return
 	}
+	if errors.Is(err, core.ErrGenerationBusy) {
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+		return
+	}
 	if errors.Is(err, core.ErrStorageUnavailable) {
 		slog.Error("email delivery storage failure", "service", out.Service, "error", err)
 		writeError(w, http.StatusServiceUnavailable, "storage unavailable")
@@ -106,7 +111,7 @@ func (s *server) sendWhatsApp(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Owner             string `json:"owner"`
 		To                string `json:"to"`
-		Digits            int    `json:"digits"`
+		Regex             string `json:"regex"`
 		ExpirationSeconds *int   `json:"expiration_seconds,omitempty"`
 		Template          string `json:"template"`
 		Locale            string `json:"locale,omitempty"`
@@ -120,7 +125,7 @@ func (s *server) sendWhatsApp(w http.ResponseWriter, r *http.Request) {
 		Service:           service,
 		Owner:             req.Owner,
 		To:                req.To,
-		Digits:            req.Digits,
+		Regex:             req.Regex,
 		ExpirationSeconds: req.ExpirationSeconds,
 		Template:          req.Template,
 		Locale:            req.Locale,
@@ -184,6 +189,13 @@ func (s *server) handleWhatsAppError(w http.ResponseWriter, out core.SendWhatsAp
 	}
 	if errors.Is(err, core.ErrLocaleNotAvailable) {
 		writeError(w, http.StatusBadRequest, "locale not available")
+		return
+	}
+	if errors.Is(err, core.ErrGenerationBusy) {
+		busyErr := &core.ServiceBusyError{RetryAfter: time.Second, Message: err.Error()}
+		retrySec := retryAfterSeconds(busyErr.RetryAfter)
+		w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": busyErr.Message, "retry_after_seconds": retrySec})
 		return
 	}
 	var busyErr *core.ServiceBusyError

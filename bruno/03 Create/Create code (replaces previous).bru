@@ -13,7 +13,7 @@ post {
 body:json {
   {
     "owner": "bruno-owner",
-    "digits": 10,
+    "regex": "[0-9]{10}",
     "expiration_seconds": 120
   }
 }
@@ -30,7 +30,7 @@ tests {
   test("same owner is NOT rejected (201, no 409)", function () {
     expect(res.body.owner).to.equal("bruno-owner");
   });
-  test("new code has 10 digits and differs from the first", function () {
+  test("new code has 10 numeric characters and differs from the first", function () {
     expect(res.body.code).to.match(/^[0-9]{10}$/);
     expect(res.body.code).to.not.equal(bru.getVar("firstCode"));
   });

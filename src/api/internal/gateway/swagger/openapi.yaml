@@ -4,7 +4,7 @@ info:
   version: 2.2.0
   description: >-
     A multi-service API for generating, temporarily storing, delivering (email and WhatsApp),
-    and validating single-use numeric codes. The authenticated API key identifies the
+    and validating single-use verification codes. Code formats are defined per request by RFC 9485 I-Regexp. The authenticated API key identifies the
     consuming service; `owner` identifies an entity within that service.
 servers:
   - url: http://localhost:3060
@@ -65,6 +65,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /hedwig/send/email:
     post:
       operationId: sendEmailCode
@@ -681,25 +682,36 @@ components:
       required: [status]
       properties:
         status: { type: string, enum: [ok, unavailable] }
+    IRegexp:
+      type: string
+      minLength: 1
+      maxLength: 1024
+      description: >-
+        A complete RFC 9485 I-Regexp expression. The expression defines every
+        character in the generated value. Maximum input size is 1,024 UTF-8 bytes.
+        Generated values contain 1–256 Unicode scalar values. See docs/code-generation.md
+        for supported syntax and implementation limits.
+      example: '[A-Z0-9]{4}-[A-Z0-9]{4}'
+      x-maxUtf8Bytes: 1024
     RawCodeRequest:
       type: object
       additionalProperties: false
-      required: [digits]
+      required: [regex]
       properties:
-        digits: { type: integer, minimum: 6, maximum: 128 }
+        regex: { $ref: '#/components/schemas/IRegexp' }
     RawCodeResponse:
       type: object
       required: [service, code]
       properties:
         service: { type: string }
-        code: { type: string, pattern: '^[0-9]+$' }
+        code: { type: string, minLength: 1, maxLength: 256 }
     CreateCodeRequest:
       type: object
       additionalProperties: false
-      required: [owner, digits]
+      required: [owner, regex]
       properties:
         owner: { type: string, minLength: 1, maxLength: 4096 }
-        digits: { type: integer, minimum: 6, maximum: 128 }
+        regex: { $ref: '#/components/schemas/IRegexp' }
         expiration_seconds: { type: integer, minimum: 1, maximum: 2592000, default: 300 }
     CodeCreated:
       type: object
@@ -707,16 +719,16 @@ components:
       properties:
         service: { type: string }
         owner: { type: string }
-        code: { type: string }
+        code: { type: string, minLength: 1, maxLength: 256 }
         expires_at: { type: string, format: date-time }
     SendEmailRequest:
       type: object
       additionalProperties: false
-      required: [owner, to, digits, template]
+      required: [owner, to, regex, template]
       properties:
         owner: { type: string, minLength: 1, maxLength: 4096 }
         to: { type: string, format: email }
-        digits: { type: integer, minimum: 6, maximum: 128 }
+        regex: { $ref: '#/components/schemas/IRegexp' }
         expiration_seconds: { type: integer, minimum: 1, maximum: 2592000 }
         template: { type: string }
         locale: { type: string }
@@ -735,11 +747,11 @@ components:
     SendWhatsAppRequest:
       type: object
       additionalProperties: false
-      required: [owner, to]
+      required: [owner, to, regex]
       properties:
         owner: { type: string, minLength: 1, maxLength: 4096 }
         to: { type: string, pattern: '^\+[1-9][0-9]{1,14}$', description: 'E.164 phone number, for example +5511999990001' }
-        digits: { type: integer, minimum: 6, maximum: 15, description: 'Optional. Defaults to the configured minimum digit count (6).' }
+        regex: { allOf: [ { $ref: '#/components/schemas/IRegexp' } ], description: 'Required I-Regexp. At least one non-empty result of 15 characters or fewer must be possible.' }
         expiration_seconds: { type: integer, minimum: 1, maximum: 2592000 }
         template: { type: string, description: 'Optional. Defaults to `default`.' }
         locale: { type: string, description: 'Optional. Defaults to the service locale or `HEDWIG_DEFAULT_LOCALE`.' }
@@ -822,7 +834,7 @@ components:
       required: [owner, code]
       properties:
         owner: { type: string, minLength: 1, maxLength: 4096 }
-        code: { type: string, pattern: '^[0-9]{6,128}$' }
+        code: { type: string, minLength: 1, maxLength: 256 }
     ValidateCodeResponse:
       type: object
       required: [service, owner, valid]
@@ -888,7 +900,14 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     Unavailable:
-      description: Storage or delivery channel is unavailable
+      description: Storage, delivery channel, or generation capacity is unavailable
+      headers:
+        Retry-After:
+          description: Minimum number of seconds before retrying when capacity is temporarily exhausted.
+          schema: { type: integer, minimum: 1 }
       content:
         application/json:
-          schema: { $ref: '#/components/schemas/Error' }
+          schema:
+            oneOf:
+              - { $ref: '#/components/schemas/Error' }
+              - { $ref: '#/components/schemas/RateLimitError' }

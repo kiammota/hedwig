@@ -35,7 +35,7 @@ Hedwig sends numeric verification codes over WhatsApp behind a single `whatsapp`
 | `HEDWIG_WHATSAPP_PHONE_NUMBER_ID` | Yes | No | unset | WhatsApp Business Phone Number ID |
 | `HEDWIG_WHATSAPP_WABA_ID` | For `check --online` | No | unset | WhatsApp Business Account ID |
 | `HEDWIG_WHATSAPP_APP_SECRET` | No | Yes | unset | Meta App Secret used to verify `X-Hub-Signature-256` |
-| `HEDWIG_WHATSAPP_WEBHOOK_VERIFY_TOKEN` | No | Yes | unset | Secret token matched against `hub.verify_token` |
+| `HEDWIG_WHATSAPP_VERIFY_TOKEN` | No | Yes | unset | Secret token matched against `hub.verify_token` |
 | `HEDWIG_WHATSAPP_API_VERSION` | No | No | `v27.0` | Graph API version |
 | `HEDWIG_WHATSAPP_TIMEOUT_SECONDS` | No | No | `5` | `1`–`8` seconds (fits inside HTTP `WriteTimeout`) |
 | `HEDWIG_WHATSAPP_API_BASE_URL` | No | No | `https://graph.facebook.com` | Override for local `fakegraph` testing |
@@ -109,7 +109,7 @@ For `provider: evolution`, `template_name` and `language` are optional; Hedwig c
 ./hedwig test-send --to +5511999990001
 ```
 
-For local end-to-end testing without external Meta or Evolution accounts, `docker-compose.dev.yml` starts both `fakegraph` (`src/tools/fakegraph`, port `8088`) and `fakeevolution` (`src/tools/fakeevolution`, port `8089`):
+For local end-to-end testing without external Meta or Evolution accounts, `docker-compose.dev.yml` starts both `fakegraph` (`src/api/tools/fakegraph`, port `8088`) and `fakeevolution` (`src/api/tools/fakeevolution`, port `8089`):
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build

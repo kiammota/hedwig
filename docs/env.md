@@ -1,76 +1,93 @@
-# Environment Variables (`.env`)
+# Environment Variables
 
-Complete reference for all environment variables supported by Hedwig and `docker-compose.yml`.
+This page lists the environment variables used by the Hedwig API and the bundled Docker Compose stack. Optional delivery providers stay disabled when their settings are empty.
 
-## Server & Authentication
-
-| Variable | Required | Default | Description |
-| --- | --- | --- | --- |
-| `HEDWIG_ADMIN_TOKEN` | Yes | — | Administrative Bearer token (minimum 32 characters) used for `/hedwig/admin/*`, `/hedwig/metrics`, and direct Console API access. |
-| `HEDWIG_ADDR` | No | `:3060` | Listen address and port for the HTTP server. |
-| `HEDWIG_BUILD_TYPE` | No | `release` | Build/runtime mode: `dev` exposes unauthenticated `GET /hedwig/swagger` (Swagger UI) and `GET /hedwig/swagger/openapi.yaml`; `release` disables those routes. |
-| `MONGODB_URI` | Yes (outside Compose) | Built by Compose | MongoDB connection string. In `docker-compose.yml`, it is automatically constructed from `HEDWIG_MONGO_USER`, `HEDWIG_MONGO_PASSWORD`, and `HEDWIG_MONGO_ENABLE_TLS` when unset. |
-| `HEDWIG_CONFIG` | No | `$XDG_CONFIG_HOME/hedwig/hedwig.toml` | Explicit path to the `hedwig.toml` configuration file. |
-| `HEDWIG_TEMPLATES_DIR` | No | `/etc/hedwig/templates` (Docker) | Directory containing per-service YAML message templates. |
-| `HEDWIG_DEFAULT_LOCALE` | No | `en` | Default locale used for template selection when the caller does not specify `locale` (e.g., `pt-BR`, `en`). |
-
-## MongoDB (Docker Compose)
+## API and server
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
-| `HEDWIG_MONGO_USER` | No | `hedwig` | Admin username created in the dedicated Compose MongoDB instance and used by `hedwig-api`. |
-| `HEDWIG_MONGO_PASSWORD` | No | Same as `HEDWIG_MONGO_USER` | Password for the Compose MongoDB user. |
-| `HEDWIG_MONGO_ENABLE_TLS` | No | `true` | Controls whether Compose MongoDB requires TLS (`true` auto-generates dev certificates; `false` disables TLS). |
+| `HEDWIG_ADMIN_TOKEN` | Yes | — | Admin Bearer token. Must contain at least 32 characters. It protects admin routes, metrics, and admin-only Console actions. |
+| `HEDWIG_ADDR` | No | `:3060` | HTTP listen address. |
+| `HEDWIG_BUILD_TYPE` | No | `release` | `dev` enables the public Swagger UI at `/hedwig/swagger` and its OpenAPI file at `/hedwig/swagger/openapi.yaml`. `release` disables both routes. |
+| `MONGODB_URI` | Yes outside Compose | Built by Compose | MongoDB connection string. Compose builds it from the application MongoDB credentials when this value is empty. |
+| `HEDWIG_CONFIG` | No | `<UserConfigDir>/hedwig/hedwig.toml` | Path to the TOML limits configuration file. |
+| `HEDWIG_TEMPLATES_DIR` | No | `<UserConfigDir>/hedwig/templates` (Docker: `/etc/hedwig/templates`) | Directory containing one YAML template file per service. |
+| `HEDWIG_CONSOLE_DIR` | No | `../console` in source development; `/app/console` in Docker | Directory containing the Console `index.html` and static assets. The Docker image sets this path automatically. |
+| `HEDWIG_DEFAULT_LOCALE` | No | `en` | Fallback locale for WhatsApp delivery when the request and service template do not define one. |
 
-## Web Console (`/`)
+## MongoDB in Docker Compose
 
-| Variable | Required | Default | Description |
-| --- | --- | --- | --- |
-| `HEDWIG_CONSOLE_USERNAME` | No | — | Web Console operator username. Must be set together with `HEDWIG_CONSOLE_PASSWORD` to enable Web Console login. |
-| `HEDWIG_CONSOLE_PASSWORD` | No | — | Web Console operator password (required when `HEDWIG_CONSOLE_USERNAME` is set). |
-
-## Email Delivery (SMTP)
-
-| Variable | Required | Default | Description |
-| --- | --- | --- | --- |
-| `HEDWIG_SMTP_HOST` | No | — | SMTP server hostname. Setting this enables outbound email delivery. |
-| `HEDWIG_SMTP_FROM_ADDRESS` | Yes (when `HEDWIG_SMTP_HOST` is set) | — | Sender email address (`From`). |
-| `HEDWIG_SMTP_PORT` | No | `587` | SMTP server port (`1` to `65535`). |
-| `HEDWIG_SMTP_SECURITY` | No | `starttls` | SMTP transport security mode: `starttls`, `tls`, or `none`. |
-| `HEDWIG_SMTP_USERNAME` | No | — | SMTP authentication username (must be set together with `HEDWIG_SMTP_PASSWORD` and cannot be used with `HEDWIG_SMTP_SECURITY=none`). |
-| `HEDWIG_SMTP_PASSWORD` | No | — | SMTP authentication password. |
-| `HEDWIG_SMTP_TIMEOUT_SECONDS` | No | `5` | SMTP operation timeout in seconds (`1` to `8`). |
-
-## WhatsApp — Provider Selection
+Compose creates a MongoDB administrator, then runs `mongo-bootstrap` to create a separate application user with `readWrite` access to the `hedwig` database. The API authenticates as the application user, not as the administrator.
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
-| `HEDWIG_WHATSAPP_PROVIDER` | No | Auto | Default WhatsApp provider when installation-level routing is used: `meta` or `evolution`. Required if both providers are configured simultaneously. |
-| `HEDWIG_WHATSAPP_ALLOW_DEFAULTS` | No | `true` | When `true`, allows falling back to installation-level WhatsApp defaults when a service has no specific WhatsApp template. |
+| `MONGO_ROOT_USERNAME` | No | Legacy-compatible fallback: `HEDWIG_MONGO_USER`, then `hedwig` | MongoDB administrator username. Used by MongoDB initialization, the health check, and the bootstrap job. Keep this credential out of the API container. |
+| `MONGO_ROOT_PASSWORD` | No | Legacy-compatible fallback: `HEDWIG_MONGO_PASSWORD`, then the root username | MongoDB administrator password. Set a unique strong value for new deployments. |
+| `HEDWIG_MONGO_USER` | No | `hedwig` | Application username created in the `hedwig` database. |
+| `HEDWIG_MONGO_PASSWORD` | No | `HEDWIG_MONGO_USER` | Application password. Use a URL-safe value because Compose places it in the generated MongoDB URI. Set a unique strong value for new deployments. |
+| `HEDWIG_MONGO_ENABLE_TLS` | No | `true` | Enables MongoDB TLS in Compose. The local stack creates development certificates automatically. Set to `false` only for local development. |
 
-## WhatsApp — Meta Cloud API
+`MONGODB_URI` overrides the URI generated by Compose. When setting it yourself, use an application account with only the permissions Hedwig needs and set the correct authentication database.
 
-| Variable | Required | Default | Description |
-| --- | --- | --- | --- |
-| `HEDWIG_WHATSAPP_ACCESS_TOKEN` | No | — | Meta Graph API access token (must be set together with `HEDWIG_WHATSAPP_PHONE_NUMBER_ID`). |
-| `HEDWIG_WHATSAPP_PHONE_NUMBER_ID` | No | — | Meta Cloud API sender phone number ID. |
-| `HEDWIG_WHATSAPP_WABA_ID` | No | — | WhatsApp Business Account (WABA) ID, used for Console diagnostics. |
-| `HEDWIG_WHATSAPP_APP_SECRET` | No | — | Meta App Secret used to verify webhook HMAC signatures (must be set together with `HEDWIG_WHATSAPP_VERIFY_TOKEN`). |
-| `HEDWIG_WHATSAPP_VERIFY_TOKEN` | No | — | Verification token for Meta `GET /hedwig/webhooks/whatsapp` challenge requests. |
-| `HEDWIG_WHATSAPP_API_VERSION` | No | `v27.0` | Meta Graph API version. |
-| `HEDWIG_WHATSAPP_API_BASE_URL` | No | `https://graph.facebook.com` | Base URL for Meta Graph API requests (must use `https` unless loopback for testing). |
-| `HEDWIG_WHATSAPP_TIMEOUT_SECONDS` | No | `5` | Meta Graph API request timeout in seconds (`1` to `8`). |
-| `HEDWIG_WHATSAPP_META_DEFAULT_TEMPLATE` | No | — | Default Meta authentication template name used when `HEDWIG_WHATSAPP_ALLOW_DEFAULTS=true`. |
-| `HEDWIG_WHATSAPP_META_DEFAULT_LANGUAGE` | No | `en_US` | Default language code for the Meta authentication template (e.g., `pt_BR`, `en_US`). |
-| `HEDWIG_WHATSAPP_META_DEFAULT_CODE_EXPIRATION_MINUTES` | No | — | Expiration time in minutes displayed in the default Meta authentication template (positive integer). |
+## Web Console
 
-## WhatsApp — Evolution API v2
+The Console is served at `/hedwig/console`. Login is enabled only when both credentials are set.
 
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
-| `HEDWIG_EVOLUTION_URL` | No | — | Base URL of the Evolution API instance (`https`, or `http` only for loopback, private IP, or single-label hostnames). Must be set together with `HEDWIG_EVOLUTION_API_KEY` and `HEDWIG_EVOLUTION_INSTANCE`. |
-| `HEDWIG_EVOLUTION_API_KEY` | No | — | Evolution API key (`apikey`). |
-| `HEDWIG_EVOLUTION_INSTANCE` | No | — | Evolution API instance name (`^[A-Za-z0-9_.-]{1,100}$`). |
-| `HEDWIG_EVOLUTION_WEBHOOK_SECRET` | No | — | Shared secret expected on incoming `POST /hedwig/webhooks/evolution` requests. |
-| `HEDWIG_EVOLUTION_TIMEOUT_SECONDS` | No | `5` | Evolution API request timeout in seconds (`1` to `8`). |
-| `HEDWIG_EVOLUTION_DELAY_MS` | No | `0` | Optional delay in milliseconds sent to Evolution API before message dispatch (`>= 0`). |
+| `HEDWIG_CONSOLE_USERNAME` | No | — | Operator username. |
+| `HEDWIG_CONSOLE_PASSWORD` | No | — | Operator password. Must be set together with the username. |
+
+Setting only one Console credential makes the API fail during startup. If both are empty, Console login returns `503`; the static frontend remains public, while its API routes still require authentication.
+
+## Email delivery (SMTP)
+
+Set `HEDWIG_SMTP_HOST` to enable email delivery. These variables are passed into the API container by Docker Compose.
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `HEDWIG_SMTP_HOST` | To enable SMTP | — | SMTP server hostname. |
+| `HEDWIG_SMTP_PORT` | No | `587` | Port from `1` to `65535`. |
+| `HEDWIG_SMTP_SECURITY` | No | `starttls` | Transport mode: `starttls`, `tls`, or `none`. |
+| `HEDWIG_SMTP_USERNAME` | No | — | SMTP username. Must be set with the password. |
+| `HEDWIG_SMTP_PASSWORD` | No | — | SMTP password. Authentication cannot be used with `HEDWIG_SMTP_SECURITY=none`. |
+| `HEDWIG_SMTP_FROM_ADDRESS` | Yes when SMTP is enabled | — | Sender email address. |
+| `HEDWIG_SMTP_TIMEOUT_SECONDS` | No | `5` | Timeout from `1` to `8` seconds. |
+
+## WhatsApp provider selection
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `HEDWIG_WHATSAPP_PROVIDER` | No | Automatic | Selects `meta` or `evolution` when installation defaults are used. Set it when both providers are configured. |
+| `HEDWIG_WHATSAPP_ALLOW_DEFAULTS` | No | `true` | Allows installation-level WhatsApp defaults when a service template does not define a WhatsApp message. |
+
+## WhatsApp Cloud API (Meta)
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `HEDWIG_WHATSAPP_ACCESS_TOKEN` | For sending | — | Meta Graph API access token. Set it with the phone number ID. |
+| `HEDWIG_WHATSAPP_PHONE_NUMBER_ID` | For sending | — | WhatsApp Business sender phone number ID. |
+| `HEDWIG_WHATSAPP_WABA_ID` | No | — | WhatsApp Business Account ID, used for diagnostics and online checks. |
+| `HEDWIG_WHATSAPP_APP_SECRET` | For webhooks | — | Meta App Secret used to verify webhook signatures. Set it with the verify token. |
+| `HEDWIG_WHATSAPP_VERIFY_TOKEN` | For webhook verification | — | Secret compared with Meta's `hub.verify_token` query value. |
+| `HEDWIG_WHATSAPP_API_VERSION` | No | `v27.0` | Graph API version. |
+| `HEDWIG_WHATSAPP_API_BASE_URL` | No | `https://graph.facebook.com` | Graph API base URL. HTTP is allowed only for loopback hosts, such as the local simulator. |
+| `HEDWIG_WHATSAPP_TIMEOUT_SECONDS` | No | `5` | Request timeout from `1` to `8` seconds. |
+| `HEDWIG_WHATSAPP_META_DEFAULT_TEMPLATE` | No | — | Default Meta authentication template used by installation-level routing. |
+| `HEDWIG_WHATSAPP_META_DEFAULT_LANGUAGE` | No | `en_US` | Language code for the default Meta template. |
+| `HEDWIG_WHATSAPP_META_DEFAULT_CODE_EXPIRATION_MINUTES` | No | — | Positive expiration value shown in the default Meta template. |
+
+Sending and webhooks are configured separately. Sending requires the access token and phone number ID. Meta webhook handling requires both the app secret and verify token.
+
+## Evolution API v2
+
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `HEDWIG_EVOLUTION_URL` | For sending | — | Evolution API base URL. HTTPS is required except for loopback, private IP, or single-label hostnames used in local networks. |
+| `HEDWIG_EVOLUTION_API_KEY` | For sending | — | Per-instance Evolution API key. |
+| `HEDWIG_EVOLUTION_INSTANCE` | For sending | — | Instance name. Must match `^[A-Za-z0-9_.-]{1,100}$`. |
+| `HEDWIG_EVOLUTION_WEBHOOK_SECRET` | For webhooks | — | Secret expected in the `X-Hedwig-Webhook-Secret` header. |
+| `HEDWIG_EVOLUTION_TIMEOUT_SECONDS` | No | `5` | Request timeout from `1` to `8` seconds. |
+| `HEDWIG_EVOLUTION_DELAY_MS` | No | `0` | Optional delay sent to Evolution before message dispatch. Must be zero or greater. |
+
+Evolution sending requires the URL, API key, and instance name. Webhook authentication is enabled separately by setting the webhook secret.

@@ -3,7 +3,7 @@ services:
     image: golang:1.26-alpine
     container_name: hedwig-fakegraph
     restart: unless-stopped
-    working_dir: /src
+    working_dir: /src/api
     ports:
       - "127.0.0.1:8088:8088"
     environment:
@@ -11,9 +11,9 @@ services:
       FAKEGRAPH_ADDR: ":8088"
       FAKEGRAPH_ACCESS_TOKEN: "dev-fake-token"
       FAKEGRAPH_APP_SECRET: "dev-fake-app-secret"
-      FAKEGRAPH_WEBHOOK_URL: "http://hedwig-api:3060/webhooks/whatsapp"
+      FAKEGRAPH_WEBHOOK_URL: "http://hedwig-api:3060/hedwig/webhooks/whatsapp"
     volumes:
-      - ./src:/src:ro
+      - ./src/api:/src/api:ro
     command: ["go", "run", "./tools/fakegraph"]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8088/healthz"]
@@ -25,7 +25,7 @@ services:
     image: golang:1.26-alpine
     container_name: hedwig-fakeevolution
     restart: unless-stopped
-    working_dir: /src
+    working_dir: /src/api
     ports:
       - "127.0.0.1:8089:8089"
     environment:
@@ -33,10 +33,10 @@ services:
       FAKEEVOLUTION_ADDR: ":8089"
       FAKEEVOLUTION_API_KEY: "dev-fake-evo-key"
       FAKEEVOLUTION_INSTANCE: "hedwig-dev"
-      FAKEEVOLUTION_WEBHOOK_URL: "http://hedwig-api:3060/webhooks/evolution"
+      FAKEEVOLUTION_WEBHOOK_URL: "http://hedwig-api:3060/hedwig/webhooks/evolution"
       FAKEEVOLUTION_WEBHOOK_SECRET: "dev-fake-evo-webhook-secret"
     volumes:
-      - ./src:/src:ro
+      - ./src/api:/src/api:ro
     command: ["go", "run", "./tools/fakeevolution"]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8089/healthz"]
@@ -50,7 +50,7 @@ services:
       HEDWIG_WHATSAPP_PHONE_NUMBER_ID: "100000000000001"
       HEDWIG_WHATSAPP_WABA_ID: "200000000000002"
       HEDWIG_WHATSAPP_APP_SECRET: "dev-fake-app-secret"
-      HEDWIG_WHATSAPP_WEBHOOK_VERIFY_TOKEN: "dev-verify-token"
+      HEDWIG_WHATSAPP_VERIFY_TOKEN: "dev-verify-token"
       HEDWIG_WHATSAPP_API_BASE_URL: "http://fakegraph:8088"
       HEDWIG_EVOLUTION_URL: "http://fakeevolution:8089"
       HEDWIG_EVOLUTION_API_KEY: "dev-fake-evo-key"

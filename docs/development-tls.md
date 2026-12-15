@@ -36,7 +36,7 @@ To check or repair the certificate pair without deleting volumes:
 docker compose run --rm --no-deps mongo-tls-init
 ```
 
-To explicitly renew the pair, stop services that use MongoDB, run the init service with `MONGO_TLS_FORCE_RENEW=1`, and start the stack again:
+To explicitly renew the pair, stop the API, bootstrap job, and MongoDB, run the init service with `MONGO_TLS_FORCE_RENEW=1`, and start the stack again:
 
 ```bash
 docker compose stop hedwig-api mongo-bootstrap mongodb
@@ -44,7 +44,7 @@ docker compose run --rm --no-deps -e MONGO_TLS_FORCE_RENEW=1 mongo-tls-init
 docker compose up -d
 ```
 
-Do not use `docker compose down -v` for certificate renewal. The MongoDB data is stored in a separate named volume and does not need to be removed.
+Do not use `docker compose down -v` for certificate renewal. The MongoDB data is stored in a separate named volume and does not need to be removed. The `mongo-bootstrap` job will run again after MongoDB becomes healthy.
 
 ## Production deployments
 

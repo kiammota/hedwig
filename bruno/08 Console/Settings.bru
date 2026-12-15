@@ -4,10 +4,14 @@ meta {
   seq: 8
 }
 
+auth:bearer {
+  token: {{adminToken}}
+}
+
 get {
   url: {{baseUrl}}/hedwig/console/api/settings
   body: none
-  auth: none
+  auth: inherit
 }
 
 assert {

@@ -113,7 +113,9 @@ node --test src/console/console_test.mjs src/console/template_api_test.mjs
 If you modify scripts under `scripts/`, validate syntax and TLS helper tests:
 
 ```bash
-sh -n scripts/generate-dev-mongo-tls.sh scripts/test-dev-mongo-tls.sh scripts/bootstrap-mongo.sh
+for script in scripts/*.sh; do
+  sh -n "$script"
+done
 sh scripts/test-dev-mongo-tls.sh
 ```
 
@@ -129,7 +131,7 @@ Hedwig handles authentication codes, API keys, and messaging credentials. Every 
 - **Web Console session & CSRF rules:**
   - Sessions must stay in `HttpOnly`, `SameSite=Lax` cookies (`Secure` when HTTPS or `X-Forwarded-Proto: https`).
   - Never store credentials or session tokens in `localStorage` or `sessionStorage`.
-  - All cookie-authenticated mutations (`POST`, `PUT`, `PATCH`, `DELETE`) must require `X-Requested-With: HedwigConsole`.
+  - Cookie-authenticated Console API requests other than `GET` and `HEAD` must require `X-Requested-With: HedwigConsole`.
   - Always escape dynamic strings rendered into HTML with `escapeHTML()` in `console/components.js`.
 - **Strict request parsing:** HTTP JSON handlers must reject unknown fields (`DisallowUnknownFields`).
 

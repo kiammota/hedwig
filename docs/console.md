@@ -1,35 +1,59 @@
 # Web Console
 
-Hedwig serves the administrative Web Console from the separate `src/console/` frontend at `/hedwig/console`. Set `HEDWIG_CONSOLE_DIR` when the frontend directory is not at the default development path; Docker configures this automatically. (for example `http://localhost:3060/hedwig/console`).
+Hedwig serves the Web Console from the separate `src/console/` frontend at `http://localhost:3060/hedwig/console`. The API serves the HTML, CSS, and JavaScript files; the Console uses the API for data and actions. The Docker image sets `HEDWIG_CONSOLE_DIR=/app/console` automatically.
 
-## Enabling login
+## Enable sign-in
 
-Console authentication is disabled until **both** environment variables are configured:
+Set both environment variables to enable operator sign-in:
 
 | Variable | Purpose |
-|---|---|
+| --- | --- |
 | `HEDWIG_CONSOLE_USERNAME` | Operator username |
 | `HEDWIG_CONSOLE_PASSWORD` | Operator password |
 
-Setting only one of these variables causes Hedwig to fail fast on startup. If neither is set, `POST /hedwig/console/api/login` returns `503`.
+Set both values or leave both empty. Setting only one makes the API fail during startup. If both are empty, the sign-in endpoint returns `503`. The static frontend remains public, but its data endpoints still require authentication.
 
-## Access tiers
+## Access levels
 
-- **Username & password session (Read-only)**: Grants access to **Dashboard** (`/hedwig/console/api/overview`), **WhatsApp** status, the template catalog summary (`/hedwig/console/api/templates`), dry-run YAML validation, and **Deliveries** (`/hedwig/console/api/deliveries`).
-- **`HEDWIG_ADMIN_TOKEN` (Administrative access)**: Required to manage **Services**, create/edit/delete service template files (`/hedwig/console/api/templates/{service}`), view **Settings**, and read `/hedwig/metrics`. The token is kept in memory for the active browser tab only.
+The Console has two access levels:
+
+- **Operator session**: Sign in with the Console username and password. This allows read-only access to the Dashboard, WhatsApp status, template catalog, delivery history, and application logs. It can also run the template YAML validator without saving a file.
+- **Admin token**: Use `HEDWIG_ADMIN_TOKEN` as a Bearer token for service management, reading or changing service template files, Settings, and Prometheus metrics. The token is kept in the active browser tab's memory and is not stored in `localStorage` or `sessionStorage`.
+
+An admin token can also access the read-only Console endpoints.
 
 ## Pages
 
-- **Dashboard**: API/MongoDB health, active services count, template counts, delivery status breakdown, and recent failures/reports.
-- **Services** *(requires `HEDWIG_ADMIN_TOKEN`)*: Create services (shows the `cg_live_...` key once), inspect details, rotate keys, and revoke services.
-- **WhatsApp**: Provider configuration status for **Meta Cloud API** (`phone_number_id`, `waba_id`, webhook status, Graph API version, default template) and **Evolution API v2** (connection health, `evolution_max_per_minute` ceiling, risk notice), plus recent WhatsApp deliveries.
-- **Templates** *(requires `HEDWIG_ADMIN_TOKEN` for editing)*: Create one YAML file per active service; add multiple message keys; configure Email (SMTP) and WhatsApp (Meta/Evolution) independently per message and locale; validate and save changes with an immediate live catalog reload. Deleting a template file does not delete its service or API key.
-- **Deliveries**: Paginated delivery table with `service`, `channel`, `status`, and `delivery_id` filters, plus a sanitized detail modal.
-- **Settings** *(requires `HEDWIG_ADMIN_TOKEN`)*: Non-secret installation diagnostics, resolved paths, operational limits, and what requires environment changes vs. console actions.
+- **Dashboard**: API and MongoDB health, active services, template counts, delivery status, and recent failures.
+- **Services**: Create services, reveal a new `cg_live_...` key once, inspect service details, rotate keys, and revoke services. Requires the admin token.
+- **WhatsApp**: Meta Cloud API configuration status, Evolution API v2 connection status, provider defaults, and recent WhatsApp deliveries.
+- **Templates**: Browse the loaded catalog and validate YAML with an operator session. Reading, saving, and deleting a service's template file requires the admin token. Changes are validated and reloaded immediately.
+- **Deliveries**: Browse paginated delivery history and inspect sanitized delivery details. Filters are `service`, `channel`, `status`, and `q`; pagination uses `page` and `page_size`.
+- **Logs**: Search the in-memory application log buffer by `level` and `q`, with an optional `limit`. Log fields are filtered through an allowlist.
+- **Settings**: View installation paths, operational limits, provider status, and non-secret diagnostics. Requires the admin token.
 
-## Security model
+## Main Console API routes
 
-- **Sessions**: 32-byte random server-side tokens (12-hour TTL) stored in an `HttpOnly`, `SameSite=Lax` cookie (`Secure` over HTTPS or `X-Forwarded-Proto: https`). `GET /hedwig/console/api/session` checks current session state and `admin_authorized` status.
-- **Rate limiting**: Repeated failed logins from the same IP return `429 Too Many Requests`.
-- **CSRF protection**: Cookie-authenticated `POST` and `DELETE` requests require `X-Requested-With: HedwigConsole`.
-- **Secret redaction**: `HEDWIG_ADMIN_TOKEN`, `HEDWIG_CONSOLE_PASSWORD`, WhatsApp/Evolution tokens and webhook secrets, SMTP passwords, `provider_message_id`, and verification codes are never sent to the browser.
+| Method | Path | Access |
+| --- | --- | --- |
+| `POST` | `/hedwig/console/api/login` | Public; creates an operator session |
+| `POST` | `/hedwig/console/api/logout` | Sends `X-Requested-With: HedwigConsole` |
+| `GET` | `/hedwig/console/api/session` | Operator session or admin token |
+| `GET` | `/hedwig/console/api/overview` | Operator session or admin token |
+| `GET` | `/hedwig/console/api/logs` | Operator session or admin token |
+| `GET` | `/hedwig/console/api/templates` | Operator session or admin token |
+| `POST` | `/hedwig/console/api/templates/validate` | Operator session or admin token |
+| `GET`, `PUT`, `DELETE` | `/hedwig/console/api/templates/{service}` | Admin token |
+| `GET` | `/hedwig/console/api/deliveries` | Operator session or admin token |
+| `GET` | `/hedwig/console/api/deliveries/{delivery_id}` | Operator session or admin token |
+| `GET` | `/hedwig/console/api/settings` | Admin token |
+
+For protected Console routes, a missing or invalid credential returns `401`. An operator session that attempts an admin-only action receives `403`.
+
+## Session and request security
+
+- Sessions use random server-side tokens and expire after 12 hours.
+- The session cookie is named `hedwig_session` and uses `HttpOnly` and `SameSite=Lax`. It is marked `Secure` for HTTPS requests or when `X-Forwarded-Proto: https` is present.
+- Ten failed sign-in attempts from the same IP address within the five-minute window trigger `429 Too Many Requests` until the window resets.
+- Cookie-authenticated requests that change data (`POST`, `PUT`, or `DELETE`) must include `X-Requested-With: HedwigConsole`. The Console sends this header automatically.
+- The Console does not receive admin tokens, Console passwords, provider secrets, SMTP passwords, verification codes, or provider message IDs in API responses.

@@ -16,7 +16,7 @@ Many applications need a short code to confirm an email address, a phone number,
 - Codes are single-use, expire automatically, and limit failed validation attempts.
 - Optional **Email (SMTP)** and **WhatsApp (Meta Cloud API & Evolution API v2)** delivery endpoints generate and send codes without returning the code to the caller.
 - API keys (`cg_live_...`) are stored only as SHA-256 hashes.
-- MongoDB runs with authentication and mandatory TLS in the bundled stack.
+- The bundled Docker Compose stack uses MongoDB authentication and TLS, with a separate least-privilege application account.
 - Prometheus metrics and structured JSON logs (with automatic redaction of codes, keys, and masked recipients).
 - [Kickstart guide](docs/kickstart.md), [Environment variables](docs/env.md), [Web Console guide](docs/console.md), [OpenAPI specification](docs/openapi.yaml), [Bruno collection](bruno/), [Email delivery guide](docs/email-delivery.md), and [WhatsApp delivery guide](docs/whatsapp-delivery.md).
 
@@ -46,7 +46,7 @@ export SERVICE_API_KEY=$(curl -s -X POST http://localhost:3060/hedwig/admin/serv
 
 ## API reference
 
-All responses are JSON (except `GET /hedwig/webhooks/whatsapp` challenge and `GET /hedwig/metrics`). Unknown request fields are rejected. See [`docs/openapi.yaml`](docs/openapi.yaml) for full schemas.
+API endpoints return JSON unless noted otherwise. The Console serves HTML, CSS, and JavaScript. In `dev` builds, the Swagger UI serves HTML and its OpenAPI route serves YAML. The Meta webhook challenge returns plain text, and Prometheus metrics use the text exposition format. Unknown JSON request fields are rejected. See [`docs/openapi.yaml`](docs/openapi.yaml) for request and response schemas.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
@@ -58,19 +58,23 @@ All responses are JSON (except `GET /hedwig/webhooks/whatsapp` challenge and `GE
 | `GET` | `/hedwig/deliveries/{delivery_id}` | API key | Check delivery status |
 | `POST` | `/hedwig/validate` | API key | Validate and consume a code |
 | `DELETE` | `/hedwig/{owner}` | API key | Delete a code |
-| `GET`, `POST` | `/hedwig/webhooks/whatsapp` | Meta HMAC | Verify webhook / receive Meta delivery events |
+| `GET`, `POST` | `/hedwig/webhooks/whatsapp` | Verify token (GET), HMAC signature (POST) | Verify the Meta webhook / receive delivery events |
 | `POST` | `/hedwig/webhooks/evolution` | Secret header | Receive Evolution API v2 `messages.update` and `connection.update` webhooks |
 | `GET`, `POST` | `/hedwig/admin/services` | Admin | List or create services |
 | `POST` | `/hedwig/admin/services/{service}/rotate-key` | Admin | Issue a new API key |
 | `DELETE` | `/hedwig/admin/services/{service}` | Admin | Revoke a service |
 | `GET` | `/hedwig/metrics` | Admin | Prometheus metrics |
-| `GET` | `/` | None | Web Console SPA |
-| `POST` | `/hedwig/console/api/login`, `/hedwig/console/api/logout` | Console | Operator session login & logout |
-| `GET` | `/hedwig/console/api/session` | None / Console | Check current operator session status |
-| `GET` | `/hedwig/console/api/overview`, `/hedwig/console/api/settings` | Console | Installation overview & diagnostics |
-| `GET`, `POST` | `/hedwig/console/api/templates`, `/hedwig/console/api/templates/validate` | Console | Template catalog & YAML dry-run validator |
+| `GET` | `/hedwig/console` | None | Web Console frontend |
+| `POST` | `/hedwig/console/api/login` | None | Create an operator session |
+| `POST` | `/hedwig/console/api/logout` | `X-Requested-With: HedwigConsole` | End the current session and clear its cookie |
+| `GET` | `/hedwig/console/api/session` | Console session or admin token | Check the current operator session |
+| `GET` | `/hedwig/console/api/overview` | Console session or admin token | Installation overview |
+| `GET` | `/hedwig/console/api/settings` | Admin token | Non-secret installation diagnostics |
+| `GET` | `/hedwig/console/api/logs` | Console session or admin token | Recent sanitized application logs |
+| `GET` | `/hedwig/console/api/templates` | Console session or admin token | Read the loaded template catalog |
+| `POST` | `/hedwig/console/api/templates/validate` | Console session or admin token | Validate template YAML without saving it |
 | `GET`, `PUT`, `DELETE` | `/hedwig/console/api/templates/{service}` | Admin token | Read, save, and delete one service's YAML template file |
-| `GET` | `/hedwig/console/api/deliveries`, `/hedwig/console/api/deliveries/{delivery_id}` | Console | Paginated delivery inspection |
+| `GET` | `/hedwig/console/api/deliveries`, `/hedwig/console/api/deliveries/{delivery_id}` | Console session or admin token | Paginated delivery inspection |
 
 ## Configuration
 
@@ -78,8 +82,10 @@ All responses are JSON (except `GET /hedwig/webhooks/whatsapp` challenge and `GE
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `MONGODB_URI` | Yes | Authenticated MongoDB URI. Set automatically by Docker Compose |
-| `HEDWIG_MONGO_ENABLE_TLS` | No | Enable/disable MongoDB TLS in Docker Compose (`true` by default; set `false` to disable) |
+| `MONGODB_URI` | Outside Compose | Authenticated MongoDB URI. The Compose entrypoint builds it automatically from the application credentials |
+| `MONGO_ROOT_USERNAME`, `MONGO_ROOT_PASSWORD` | No | MongoDB administrator credentials used only for initialization and bootstrap |
+| `HEDWIG_MONGO_USER`, `HEDWIG_MONGO_PASSWORD` | No | Application credentials with `readWrite` access to the `hedwig` database |
+| `HEDWIG_MONGO_ENABLE_TLS` | No | Enable/disable MongoDB TLS in Docker Compose (`true` by default; set `false` for local development) |
 | `HEDWIG_ADMIN_TOKEN` | Yes | Administrative secret, at least 32 characters |
 | `HEDWIG_ADDR` | No | HTTP listen address (default `:3060`) |
 | `HEDWIG_CONFIG` | No | Alternate path to `hedwig.toml` |
@@ -87,7 +93,7 @@ All responses are JSON (except `GET /hedwig/webhooks/whatsapp` challenge and `GE
 | `HEDWIG_CONSOLE_USERNAME` | No | Web Console operator username (must be set with password) |
 | `HEDWIG_CONSOLE_PASSWORD` | No | Web Console operator password (must be set with username) |
 
-See [Email delivery](docs/email-delivery.md) and [WhatsApp delivery](docs/whatsapp-delivery.md) for `HEDWIG_SMTP_*` and `HEDWIG_WHATSAPP_*` variables.
+See [Environment variables](docs/env.md) for the full list, including SMTP, Meta, and Evolution settings.
 
 ### Config & template paths
 
@@ -201,7 +207,7 @@ Console authentication is **disabled by default** until both environment variabl
 - **Services**: List registered services, create new services (one-time `cg_live_...` key reveal), rotate keys, revoke services, and inspect configured channels.
 - **WhatsApp**: Provider configuration status (Meta Cloud API `phone_number_id`, `waba_id`, Graph API version, webhook status; Evolution API v2 connection health, rate ceiling, and risk notice) and recent WhatsApp deliveries.
 - **Templates**: Admin-managed service template workspace. Create multiple message keys per service and configure Email (SMTP) and WhatsApp (Meta/Evolution) content independently per locale. Saving validates the YAML and hot-reloads the active catalog.
-- **Deliveries**: Paginated, filterable delivery history (`service`, `channel`, `status`, `delivery_id`) with sanitized detail inspection.
+- **Deliveries**: Paginated, filterable delivery history (`service`, `channel`, `status`, and free-text `q`) with sanitized detail inspection.
 - **Settings**: Non-secret installation diagnostics, resolved paths, operational limits, and console-mutable vs. environment-managed configuration scope.
 
 ### Security Notes

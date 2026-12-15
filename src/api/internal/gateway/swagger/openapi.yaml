@@ -3,9 +3,9 @@ info:
   title: Hedwig API
   version: 2.2.0
   description: >-
-    Serviço multi-service para geração, armazenamento temporário, entrega (e-mail e WhatsApp)
-    e validação de códigos numéricos de uso único. O serviço consumidor é determinado pela
-    API key autenticada; owner identifica a entidade dentro desse serviço.
+    A multi-service API for generating, temporarily storing, delivering (email and WhatsApp),
+    and validating single-use numeric codes. The authenticated API key identifies the
+    consuming service; `owner` identifies an entity within that service.
 servers:
   - url: http://localhost:3060
 security: []
@@ -13,21 +13,21 @@ paths:
   /hedwig:
     get:
       operationId: healthCheck
-      summary: Verifica a disponibilidade da API e do MongoDB
+      summary: Checks API and MongoDB availability
       responses:
         '200':
-          description: Serviço disponível
+          description: API is available
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Health' }
         '503':
-          description: MongoDB indisponível
+          description: MongoDB is unavailable
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
     post:
       operationId: createCode
-      summary: Cria ou substitui o código de um owner no serviço autenticado
+      summary: Creates or replaces a code for an owner in the authenticated service
       security:
         - serviceBearer: []
       requestBody:
@@ -37,7 +37,7 @@ paths:
             schema: { $ref: '#/components/schemas/CreateCodeRequest' }
       responses:
         '201':
-          description: Código criado
+          description: Code created
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CodeCreated' }
@@ -48,7 +48,7 @@ paths:
   /hedwig/raw:
     post:
       operationId: generateRawCode
-      summary: Gera código sem persistir
+      summary: Generates a code without storing it
       security:
         - serviceBearer: []
       requestBody:
@@ -58,7 +58,7 @@ paths:
             schema: { $ref: '#/components/schemas/RawCodeRequest' }
       responses:
         '200':
-          description: Código gerado
+          description: Code generated
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RawCodeResponse' }
@@ -68,7 +68,7 @@ paths:
   /hedwig/send/email:
     post:
       operationId: sendEmailCode
-      summary: Gera e envia um código de verificação por e-mail via SMTP
+      summary: Generates and sends a verification code by email through SMTP
       security:
         - serviceBearer: []
       requestBody:
@@ -78,7 +78,7 @@ paths:
             schema: { $ref: '#/components/schemas/SendEmailRequest' }
       responses:
         '200':
-          description: Mensagem aceita pelo servidor SMTP (não retorna o código)
+          description: Message accepted by the SMTP server. The code is not returned.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SendEmailResponse' }
@@ -87,7 +87,7 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '502':
-          description: Falha no servidor SMTP
+          description: SMTP server failed to accept the message
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -95,7 +95,7 @@ paths:
   /hedwig/send/whatsapp:
     post:
       operationId: sendWhatsAppCode
-      summary: Gera e envia um código de verificação via WhatsApp (Meta Cloud API ou Evolution API v2)
+      summary: Generates and sends a verification code through WhatsApp (Meta Cloud API or Evolution API v2)
       security:
         - serviceBearer: []
       requestBody:
@@ -105,7 +105,7 @@ paths:
             schema: { $ref: '#/components/schemas/SendWhatsAppRequest' }
       responses:
         '200':
-          description: Mensagem aceita pelo provedor WhatsApp (não retorna o código)
+          description: Message accepted by the WhatsApp provider. The code is not returned.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SendWhatsAppResponse' }
@@ -113,13 +113,13 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422':
-          description: Destinatário não alcançável no WhatsApp
+          description: The WhatsApp recipient cannot be reached
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '502':
-          description: Falha ou rejeição do provedor WhatsApp (Meta ou Evolution)
+          description: The WhatsApp provider failed or rejected the request
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -127,7 +127,7 @@ paths:
   /hedwig/deliveries/{delivery_id}:
     get:
       operationId: getDelivery
-      summary: Consulta o estado de uma entrega de código do serviço autenticado
+      summary: Gets the status of a code delivery for the authenticated service
       security:
         - serviceBearer: []
       parameters:
@@ -137,7 +137,7 @@ paths:
           schema: { type: string }
       responses:
         '200':
-          description: Estado da entrega
+          description: Delivery status
           content:
             application/json:
               schema: { $ref: '#/components/schemas/DeliveryRecord' }
@@ -148,7 +148,7 @@ paths:
   /hedwig/validate:
     post:
       operationId: validateCode
-      summary: Valida e consome um código do serviço autenticado
+      summary: Validates and consumes a code for the authenticated service
       security:
         - serviceBearer: []
       requestBody:
@@ -158,7 +158,7 @@ paths:
             schema: { $ref: '#/components/schemas/ValidateCodeRequest' }
       responses:
         '200':
-          description: Resultado da validação; código inválido não gera erro HTTP
+          description: Validation result. An invalid code does not cause an HTTP error.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ValidateCodeResponse' }
@@ -168,7 +168,7 @@ paths:
   /hedwig/{owner}:
     delete:
       operationId: deleteCode
-      summary: Remove o código do owner no serviço autenticado
+      summary: Deletes the code for an owner in the authenticated service
       security:
         - serviceBearer: []
       parameters:
@@ -177,15 +177,15 @@ paths:
           required: true
           schema: { type: string, minLength: 1, maxLength: 4096 }
       responses:
-        '204': { description: Código removido }
+        '204': { description: Code deleted }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '404': { description: Código não encontrado nesse serviço }
+        '404': { description: Code not found for this service }
         '503': { $ref: '#/components/responses/Unavailable' }
   /hedwig/webhooks/evolution:
     post:
       operationId: receiveEvolutionWebhook
-      summary: Recebe atualizações de status (messages.update) e conexão (connection.update) da Evolution API v2
+      summary: Receives status (`messages.update`) and connection (`connection.update`) events from Evolution API v2
       parameters:
         - name: X-Hedwig-Webhook-Secret
           in: header
@@ -198,7 +198,7 @@ paths:
             schema: { type: object }
       responses:
         '200':
-          description: Evento processado ou ignorado
+          description: Event processed or ignored
           content:
             application/json:
               schema:
@@ -206,14 +206,14 @@ paths:
                 properties:
                   status: { type: string }
         '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { description: Segredo de webhook inválido }
-        '404': { description: Webhooks da Evolution não configurados }
-        '413': { description: Payload maior que 2 MiB }
+        '401': { description: Invalid webhook secret }
+        '404': { description: Evolution webhooks are not configured }
+        '413': { description: Request body is larger than 2 MiB }
         '503': { $ref: '#/components/responses/Unavailable' }
   /hedwig/webhooks/whatsapp:
     get:
       operationId: verifyWhatsAppWebhook
-      summary: Validação de assinatura do webhook da Meta (hub.challenge)
+      summary: Verifies the Meta webhook using the `hub.challenge` handshake
       parameters:
         - name: hub.mode
           in: query
@@ -229,15 +229,15 @@ paths:
           schema: { type: string }
       responses:
         '200':
-          description: Challenge ecoado em texto puro
+          description: Challenge returned as plain text
           content:
             text/plain:
               schema: { type: string }
-        '403': { description: Verify token inválido }
-        '404': { description: Webhooks não configurados }
+        '403': { description: Invalid verify token }
+        '404': { description: Webhooks are not configured }
     post:
       operationId: receiveWhatsAppWebhook
-      summary: Recebe atualizações de status e eventos de botão da Meta Cloud API
+      summary: Receives status updates and button events from the Meta Cloud API
       parameters:
         - name: X-Hub-Signature-256
           in: header
@@ -250,7 +250,7 @@ paths:
             schema: { type: object }
       responses:
         '200':
-          description: Evento processado ou ignorado
+          description: Event processed or ignored
           content:
             application/json:
               schema:
@@ -258,18 +258,18 @@ paths:
                 properties:
                   status: { type: string }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '404': { description: Webhooks não configurados }
-        '413': { description: Corpo excede 3 MiB }
+        '404': { description: Webhooks are not configured }
+        '413': { description: Request body is larger than 3 MiB }
         '503': { $ref: '#/components/responses/Unavailable' }
   /hedwig/admin/services:
     get:
       operationId: listServices
-      summary: Lista os serviços cadastrados sem expor credenciais
+      summary: Lists registered services without exposing credentials
       security:
         - adminBearer: []
       responses:
         '200':
-          description: Serviços cadastrados
+          description: Registered services
           content:
             application/json:
               schema:
@@ -283,7 +283,7 @@ paths:
         '503': { $ref: '#/components/responses/Unavailable' }
     post:
       operationId: createService
-      summary: Cadastra um serviço e emite sua API key
+      summary: Creates a service and issues its API key
       security:
         - adminBearer: []
       requestBody:
@@ -293,18 +293,18 @@ paths:
             schema: { $ref: '#/components/schemas/CreateServiceRequest' }
       responses:
         '201':
-          description: Serviço criado; api_key só é exibida nesta resposta
+          description: Service created. The API key is returned only in this response.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CreatedService' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '409': { description: Nome de serviço já existe }
+        '409': { description: Service name already exists }
         '503': { $ref: '#/components/responses/Unavailable' }
   /hedwig/admin/services/{service}/rotate-key:
     post:
       operationId: rotateServiceKey
-      summary: Rotaciona a API key do serviço e invalida a anterior
+      summary: Rotates a service API key and invalidates the previous key
       security:
         - adminBearer: []
       parameters:
@@ -314,7 +314,7 @@ paths:
           schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$|^[a-z0-9]$' }
       responses:
         '200':
-          description: Nova credencial emitida
+          description: New credential issued
           content:
             application/json:
               schema:
@@ -322,15 +322,15 @@ paths:
                 required: [service, api_key]
                 properties:
                   service: { type: string }
-                  api_key: { type: string, description: Exibida uma única vez }
+                  api_key: { type: string, description: Returned only once }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '404': { description: Serviço não encontrado }
+        '404': { description: Service not found }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /hedwig/admin/services/{service}:
     delete:
       operationId: revokeService
-      summary: Revoga a API key do serviço
+      summary: Revokes a service API key
       security:
         - adminBearer: []
       parameters:
@@ -339,15 +339,15 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        '204': { description: Credencial revogada }
+        '204': { description: Credential revoked }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '404': { description: Serviço não encontrado }
+        '404': { description: Service not found }
         '503': { $ref: '#/components/responses/Unavailable' }
   /hedwig/console/api/login:
     post:
       operationId: consoleLogin
-      summary: Autentica um operador na Web Console e define cookie de sessão HttpOnly
+      summary: Signs in a Console operator and sets an HttpOnly session cookie
       requestBody:
         required: true
         content:
@@ -361,10 +361,10 @@ paths:
                 password: { type: string }
       responses:
         '200':
-          description: Sessão autenticada
+          description: Session created
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ConsoleSession' }
+              schema: { $ref: '#/components/schemas/ConsoleLoginResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -372,33 +372,74 @@ paths:
   /hedwig/console/api/logout:
     post:
       operationId: consoleLogout
-      summary: Encerra a sessão da Web Console
-      security:
-        - consoleSession: []
-        - adminBearer: []
+      summary: Ends the current Console session and clears its cookie
+      parameters:
+        - name: X-Requested-With
+          in: header
+          required: true
+          schema: { type: string, enum: [HedwigConsole] }
       responses:
-        '204': { description: Sessão encerrada }
-        '403': { description: Header X-Requested-With ausente }
+        '200':
+          description: Session ended
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authenticated]
+                properties:
+                  authenticated: { type: boolean, enum: [false] }
+        '403': { description: Required request header is missing }
   /hedwig/console/api/session:
     get:
       operationId: consoleSessionStatus
-      summary: Verifica se a autenticação da Console está habilitada e se há sessão ativa
-      responses:
-        '200':
-          description: Estado da sessão
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/ConsoleSession' }
-  /hedwig/console/api/overview:
-    get:
-      operationId: consoleOverview
-      summary: Resumo operacional para o Dashboard da Web Console
+      summary: Returns the current authenticated Console session
       security:
         - consoleSession: []
         - adminBearer: []
       responses:
         '200':
-          description: Resumo de saúde, serviços, templates e entregas
+          description: Session status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsoleSessionStatus' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /hedwig/console/api/logs:
+    get:
+      operationId: consoleLogs
+      summary: Lists recent sanitized application logs
+      security:
+        - consoleSession: []
+        - adminBearer: []
+      parameters:
+        - name: limit
+          in: query
+          description: Number of entries to return (1 to 500; values outside this range use the default of 150)
+          schema: { type: integer, minimum: 1, maximum: 500, default: 150 }
+        - name: level
+          in: query
+          description: Optional case-insensitive log-level filter
+          schema: { type: string }
+        - name: q
+          in: query
+          description: Optional case-insensitive text search across the message and allowed fields
+          schema: { type: string }
+      responses:
+        '200':
+          description: Matching log entries and buffer counts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsoleLogsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /hedwig/console/api/overview:
+    get:
+      operationId: consoleOverview
+      summary: Returns the data shown on the Console dashboard
+      security:
+        - consoleSession: []
+        - adminBearer: []
+      responses:
+        '200':
+          description: API health, services, templates, and delivery summary
           content:
             application/json:
               schema: { type: object }
@@ -406,21 +447,88 @@ paths:
   /hedwig/console/api/templates:
     get:
       operationId: consoleTemplates
-      summary: Lista o catálogo de templates carregado (somente leitura)
+      summary: Lists the loaded template catalog (read-only)
       security:
         - consoleSession: []
         - adminBearer: []
       responses:
         '200':
-          description: Catálogo de templates
+          description: Template catalog
           content:
             application/json:
               schema: { type: object }
         '401': { $ref: '#/components/responses/Unauthorized' }
+  /hedwig/console/api/templates/{service}:
+    get:
+      operationId: consoleGetServiceTemplate
+      summary: Reads a service template file (admin only)
+      security:
+        - adminBearer: []
+      parameters:
+        - name: service
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Template document and file-existence status
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    put:
+      operationId: consoleSaveServiceTemplate
+      summary: Validates, saves, and reloads a service template file (admin only)
+      security:
+        - adminBearer: []
+      parameters:
+        - name: service
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [document]
+              properties:
+                document: { type: object }
+      responses:
+        '200':
+          description: Template saved and catalog reloaded
+          content:
+            application/json:
+              schema: { type: object }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    delete:
+      operationId: consoleDeleteServiceTemplate
+      summary: Deletes a service template file (admin only)
+      security:
+        - adminBearer: []
+      parameters:
+        - name: service
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: File deleted and catalog reloaded
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /hedwig/console/api/templates/validate:
     post:
       operationId: consoleValidateTemplate
-      summary: Valida um YAML de templates em modo dry-run
+      summary: Validates template YAML without saving it
       security:
         - consoleSession: []
         - adminBearer: []
@@ -436,7 +544,7 @@ paths:
                 yaml: { type: string }
       responses:
         '200':
-          description: Resultado da validação
+          description: Validation result
           content:
             application/json:
               schema: { type: object }
@@ -445,7 +553,7 @@ paths:
   /hedwig/console/api/deliveries:
     get:
       operationId: consoleListDeliveries
-      summary: Lista entregas paginadas com filtros opcionais (sem expor segredos ou códigos)
+      summary: Lists paginated deliveries with optional filters. Secrets and verification codes are not exposed.
       security:
         - consoleSession: []
         - adminBearer: []
@@ -458,21 +566,30 @@ paths:
           schema: { type: string, enum: [whatsapp, email] }
         - name: status
           in: query
-          schema: { type: string }
-        - name: delivery_id
+          schema: { type: string, enum: [pending, accepted, sent, delivered, read, failed, reported] }
+        - name: q
           in: query
-          schema: { type: string }
+          description: Optional delivery ID search (maximum 64 characters)
+          schema: { type: string, maxLength: 64 }
+        - name: page
+          in: query
+          description: Page number (defaults to 1)
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          description: Results per page (1 to 100; defaults to 20)
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
       responses:
         '200':
-          description: Lista paginada de entregas
+          description: Paginated delivery list
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: '#/components/schemas/ConsoleDeliveryPage' }
         '401': { $ref: '#/components/responses/Unauthorized' }
   /hedwig/console/api/deliveries/{delivery_id}:
     get:
       operationId: consoleGetDelivery
-      summary: Consulta detalhes sanitizados de uma entrega na Web Console
+      summary: Gets sanitized delivery details in the Console
       security:
         - consoleSession: []
         - adminBearer: []
@@ -483,35 +600,35 @@ paths:
           schema: { type: string }
       responses:
         '200':
-          description: Detalhe da entrega
+          description: Delivery details
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/DeliveryRecord' }
+              schema: { $ref: '#/components/schemas/ConsoleDelivery' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
   /hedwig/console/api/settings:
     get:
       operationId: consoleSettings
-      summary: Diagnósticos não secretos da instalação, limites e provedores WhatsApp
+      summary: Returns non-secret installation diagnostics, limits, and WhatsApp provider status
       security:
-        - consoleSession: []
         - adminBearer: []
       responses:
         '200':
-          description: Configurações e diagnósticos da instalação
+          description: Installation settings and diagnostics
           content:
             application/json:
               schema: { type: object }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /hedwig/metrics:
     get:
       operationId: metrics
-      summary: Exporta métricas Prometheus
+      summary: Exports Prometheus metrics
       security:
         - adminBearer: []
       responses:
         '200':
-          description: Métricas Prometheus
+          description: Prometheus metrics
           content:
             text/plain:
               schema: { type: string }
@@ -522,17 +639,17 @@ components:
       type: http
       scheme: bearer
       bearerFormat: cg_live service API key
-      description: Credencial emitida para um único serviço consumidor.
+      description: Credential issued to one consuming service.
     adminBearer:
       type: http
       scheme: bearer
       bearerFormat: HEDWIG_ADMIN_TOKEN
-      description: Credencial administrativa separada das API keys de serviço.
+      description: Administrative credential, separate from service API keys.
     consoleSession:
       type: apiKey
       in: cookie
-      name: hedwig_console_session
-      description: "Sessão de operador da Web Console (mutações exigem header X-Requested-With: HedwigConsole)."
+      name: hedwig_session
+      description: "Console operator session. Cookie-authenticated write requests require X-Requested-With: HedwigConsole."
   schemas:
     Error:
       type: object
@@ -545,13 +662,20 @@ components:
       properties:
         error: { type: string }
         retry_after_seconds: { type: integer, minimum: 1 }
-    ConsoleSession:
+    ConsoleLoginResponse:
       type: object
-      required: [enabled, authenticated]
+      required: [authenticated, username, expires_at]
       properties:
-        enabled: { type: boolean }
-        authenticated: { type: boolean }
+        authenticated: { type: boolean, enum: [true] }
         username: { type: string }
+        expires_at: { type: string, format: date-time }
+    ConsoleSessionStatus:
+      type: object
+      required: [authenticated, username, admin_authorized]
+      properties:
+        authenticated: { type: boolean, enum: [true] }
+        username: { type: string }
+        admin_authorized: { type: boolean }
     Health:
       type: object
       required: [status]
@@ -614,11 +738,11 @@ components:
       required: [owner, to]
       properties:
         owner: { type: string, minLength: 1, maxLength: 4096 }
-        to: { type: string, pattern: '^\+[1-9][0-9]{1,14}$', description: 'Número E.164 (ex.: +5511999990001)' }
-        digits: { type: integer, minimum: 6, maximum: 15, description: 'Opcional; padrão min_digits (6)' }
+        to: { type: string, pattern: '^\+[1-9][0-9]{1,14}$', description: 'E.164 phone number, for example +5511999990001' }
+        digits: { type: integer, minimum: 6, maximum: 15, description: 'Optional. Defaults to the configured minimum digit count (6).' }
         expiration_seconds: { type: integer, minimum: 1, maximum: 2592000 }
-        template: { type: string, description: 'Opcional; padrão "default"' }
-        locale: { type: string, description: 'Opcional; padrão do serviço ou HEDWIG_DEFAULT_LOCALE' }
+        template: { type: string, description: 'Optional. Defaults to `default`.' }
+        locale: { type: string, description: 'Optional. Defaults to the service locale or `HEDWIG_DEFAULT_LOCALE`.' }
     SendWhatsAppResponse:
       type: object
       required: [service, owner, channel, provider, delivery_id, sent, status, expires_at]
@@ -631,11 +755,55 @@ components:
         sent: { type: boolean }
         status: { type: string, enum: [accepted] }
         expires_at: { type: string, format: date-time }
+    ConsoleLogEvent:
+      type: object
+      required: [time, level, message]
+      properties:
+        time: { type: string, format: date-time }
+        level: { type: string, enum: [debug, info, warn, error] }
+        message: { type: string }
+        fields:
+          type: object
+          additionalProperties: { type: string }
+    ConsoleLogsResponse:
+      type: object
+      required: [items, total, retained]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ConsoleLogEvent' }
+        total: { type: integer, minimum: 0 }
+        retained: { type: integer, minimum: 0 }
+    ConsoleDeliveryPage:
+      type: object
+      required: [items, total, page, page_size, total_pages]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ConsoleDelivery' }
+        total: { type: integer, minimum: 0 }
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, minimum: 1, maximum: 100 }
+        total_pages: { type: integer, minimum: 0 }
     DeliveryRecord:
       type: object
-      required: [id, service, owner, channel, template, locale, recipient_masked, status, created_at, updated_at, expires_at]
+      description: Delivery fields exposed to the consuming service. Internal service, template, recipient, and expiry fields are not returned.
+      required: [delivery_id, owner, channel, status, error_code, created_at, updated_at]
       properties:
-        id: { type: string }
+        delivery_id: { type: string }
+        owner: { type: string }
+        channel: { type: string, enum: [whatsapp, email] }
+        provider: { type: string, enum: [meta, evolution, smtp] }
+        status: { type: string, enum: [pending, accepted, sent, delivered, read, failed, reported] }
+        error_code: { type: [integer, 'null'] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ConsoleDelivery:
+      type: object
+      description: Sanitized delivery details returned to an authenticated Console user.
+      required: [delivery_id, service, owner, channel, template, locale, recipient_masked, status, error_code, created_at, updated_at, expires_at]
+      properties:
+        delivery_id: { type: string }
         service: { type: string }
         owner: { type: string }
         channel: { type: string, enum: [whatsapp, email] }
@@ -644,7 +812,7 @@ components:
         locale: { type: string }
         recipient_masked: { type: string }
         status: { type: string, enum: [pending, accepted, sent, delivered, read, failed, reported] }
-        error_code: { type: integer }
+        error_code: { type: [integer, 'null'] }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
@@ -684,25 +852,30 @@ components:
         - type: object
           required: [api_key]
           properties:
-            api_key: { type: string, description: Exibida apenas na criação ou rotação }
+            api_key: { type: string, description: Returned only when a service is created or its key is rotated }
   responses:
     BadRequest:
-      description: Requisição inválida
+      description: Invalid request
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     Unauthorized:
-      description: Credencial ausente, inválida ou revogada
+      description: Missing, invalid, or revoked credential
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Valid credential without admin permission
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     NotFound:
-      description: Recurso não encontrado
+      description: Resource not found
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     RateLimited:
-      description: Limite de envio excedido
+      description: The request was rate limited
       headers:
         Retry-After:
           schema: { type: integer }
@@ -710,12 +883,12 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/RateLimitError' }
     InternalError:
-      description: Falha interna
+      description: Internal server error
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     Unavailable:
-      description: Armazenamento ou canal indisponível
+      description: Storage or delivery channel is unavailable
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }

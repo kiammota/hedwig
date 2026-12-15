@@ -21,7 +21,7 @@ Include the affected version, impact, and reproducible steps. Do not include pro
 - **Revocation and rotation:** revocation immediately disables the current key. Rotation replaces the digest and invalidates the previous key.
 - **Atomic validation:** a successful validation consumes a code once. Failed attempts are updated atomically; cleanup is tied to the code generation so a replacement cannot be deleted by an older validation.
 - **Cryptographic generation:** codes and service keys use `crypto/rand`.
-- **MongoDB protection:** Compose enables authentication and mandatory TLS, does not publish the MongoDB port, and gives the API a `readWrite` user restricted to `hedwig`.
+- **MongoDB protection:** The default Compose stack enables authentication and TLS, keeps the MongoDB port private, and gives the API a separate `readWrite` user restricted to the `hedwig` database. The optional no-TLS Compose override is for local development only.
 - **Input validation:** strict JSON decoding rejects unknown fields; configured body, owner, digits, and expiration limits are enforced.
 - **Expiration:** validation checks `expires_at`; a TTL index provides asynchronous cleanup.
 - **Observability:** JSON logs and Prometheus metrics avoid logging API keys or request bodies.
@@ -29,7 +29,7 @@ Include the affected version, impact, and reproducible steps. Do not include pro
 ## Deployment Recommendations
 
 1. Keep the HTTP API behind a trusted reverse proxy or private network and use HTTPS for consumer traffic.
-2. Generate independent high-entropy values for `HEDWIG_ADMIN_TOKEN`, MongoDB root credentials, and the application MongoDB user.
+2. Use separate MongoDB administrator and application credentials. Generate long random secrets for `HEDWIG_ADMIN_TOKEN`, `MONGO_ROOT_PASSWORD`, and `HEDWIG_MONGO_PASSWORD`.
 3. Store consumer API keys in a secret manager. Never commit `.env` or paste keys into logs or tickets.
 4. Rotate keys after suspected exposure. Create a replacement credential and update the consumer promptly.
 5. Restrict administrative access to operators. Service keys must never be used for `/admin/*` or `/metrics`.

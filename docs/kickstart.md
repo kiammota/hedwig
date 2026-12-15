@@ -51,7 +51,7 @@ curl http://localhost:3060/hedwig
 2. Sign in with `HEDWIG_CONSOLE_USERNAME` and `HEDWIG_CONSOLE_PASSWORD`.
 3. Go to **Services** -> **Create service** (e.g. `alpha`) and copy the one-time `cg_live_...` API key.
 
-Or create a service via CLI:
+Or create a service with the admin API:
 
 ```bash
 set -a; source .env; set +a

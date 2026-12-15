@@ -7,7 +7,9 @@ services:
     entrypoint:
       - /bin/sh
       - -c
-      - 'if [ "${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then exit 0; fi; tr -d ''\r'' < /scripts/generate-dev-mongo-tls.sh | /bin/sh'
+      - 'if [ "$${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then exit 0; fi; tr -d ''\r'' < /scripts/generate-dev-mongo-tls.sh | /bin/sh'
+    environment:
+      HEDWIG_MONGO_ENABLE_TLS: "${HEDWIG_MONGO_ENABLE_TLS:-true}"
     volumes:
       - ./scripts/generate-dev-mongo-tls.sh:/scripts/generate-dev-mongo-tls.sh:ro
       - mongo_tls_ca:/ca
@@ -20,11 +22,11 @@ services:
     entrypoint:
       - /bin/sh
       - -c
-      - 'if [ "${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then exec docker-entrypoint.sh mongod --auth --bind_ip_all; else exec docker-entrypoint.sh mongod --auth --bind_ip_all --tlsMode requireTLS --tlsCertificateKeyFile /run/mongodb-tls/server.pem --tlsCAFile /run/mongodb-ca/ca.pem --tlsAllowConnectionsWithoutCertificates; fi'
+      - 'if [ "$${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then exec docker-entrypoint.sh mongod --auth --bind_ip_all; else exec docker-entrypoint.sh mongod --auth --bind_ip_all --tlsMode requireTLS --tlsCertificateKeyFile /run/mongodb-tls/server.pem --tlsCAFile /run/mongodb-ca/ca.pem --tlsAllowConnectionsWithoutCertificates; fi'
     environment:
-      MONGO_INITDB_ROOT_USERNAME: ${HEDWIG_MONGO_USER:-hedwig}
-      MONGO_INITDB_ROOT_PASSWORD: ${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}
-      HEDWIG_MONGO_ENABLE_TLS: ${HEDWIG_MONGO_ENABLE_TLS:-true}
+      MONGO_INITDB_ROOT_USERNAME: "${MONGO_ROOT_USERNAME:-${HEDWIG_MONGO_USER:-hedwig}}"
+      MONGO_INITDB_ROOT_PASSWORD: "${MONGO_ROOT_PASSWORD:-${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}}"
+      HEDWIG_MONGO_ENABLE_TLS: "${HEDWIG_MONGO_ENABLE_TLS:-true}"
     volumes:
       - mongodb_data:/data/db
       - mongo_tls_server:/run/mongodb-tls:ro
@@ -35,10 +37,34 @@ services:
     healthcheck:
       test:
         - CMD-SHELL
-        - 'if [ "${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then mongosh --quiet --host 127.0.0.1:27017 --username "${HEDWIG_MONGO_USER:-hedwig}" --password "${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}" --authenticationDatabase admin --eval "db.adminCommand(''ping'').ok"; else mongosh --quiet --tls --tlsCAFile /run/mongodb-ca/ca.pem --host 127.0.0.1:27017 --username "${HEDWIG_MONGO_USER:-hedwig}" --password "${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}" --authenticationDatabase admin --eval "db.adminCommand(''ping'').ok"; fi'
+        - 'if [ "$${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then mongosh --quiet --host 127.0.0.1:27017 --username "$${MONGO_INITDB_ROOT_USERNAME}" --password "$${MONGO_INITDB_ROOT_PASSWORD}" --authenticationDatabase admin --eval "db.adminCommand(''ping'').ok"; else mongosh --quiet --tls --tlsCAFile /run/mongodb-ca/ca.pem --host 127.0.0.1:27017 --username "$${MONGO_INITDB_ROOT_USERNAME}" --password "$${MONGO_INITDB_ROOT_PASSWORD}" --authenticationDatabase admin --eval "db.adminCommand(''ping'').ok"; fi'
       interval: 5s
       timeout: 5s
       retries: 30
+
+  mongo-bootstrap:
+    image: mongo:8.0
+    restart: "no"
+    network_mode: "service:mongodb"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - 'tr -d ''\r'' < /scripts/bootstrap-mongo.sh | /bin/sh'
+    environment:
+      MONGO_ROOT_USERNAME: "${MONGO_ROOT_USERNAME:-${HEDWIG_MONGO_USER:-hedwig}}"
+      MONGO_ROOT_PASSWORD: "${MONGO_ROOT_PASSWORD:-${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}}"
+      HEDWIG_MONGO_USER: "${HEDWIG_MONGO_USER:-hedwig}"
+      HEDWIG_MONGO_PASSWORD: "${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}"
+      MONGO_TLS: "${HEDWIG_MONGO_ENABLE_TLS:-true}"
+      MONGO_TLS_CA_FILE: /certs/ca.pem
+      MONGO_HOST: localhost
+      MONGO_PORT: "27017"
+    volumes:
+      - ./scripts/bootstrap-mongo.sh:/scripts/bootstrap-mongo.sh:ro
+      - mongo_tls_ca:/certs:ro
+    depends_on:
+      mongodb:
+        condition: service_healthy
 
   hedwig-api:
     build: .
@@ -50,21 +76,47 @@ services:
     entrypoint:
       - /bin/sh
       - -c
-      - 'if [ -z "$${MONGODB_URI:-}" ]; then if [ "${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then export MONGODB_URI="mongodb://${HEDWIG_MONGO_USER:-hedwig}:${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}@mongodb:27017/hedwig?authSource=admin&serverSelectionTimeoutMS=5000"; else export MONGODB_URI="mongodb://${HEDWIG_MONGO_USER:-hedwig}:${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}@mongodb:27017/hedwig?authSource=admin&tls=true&tlsCAFile=/run/mongodb-ca/ca.pem&serverSelectionTimeoutMS=5000"; fi; fi; exec ./hedwig serve'
+      - 'if [ -z "$${MONGODB_URI:-}" ]; then if [ "$${HEDWIG_MONGO_ENABLE_TLS:-true}" = "false" ]; then export MONGODB_URI="mongodb://$${HEDWIG_MONGO_USER}:$${HEDWIG_MONGO_PASSWORD}@mongodb:27017/hedwig?authSource=hedwig&serverSelectionTimeoutMS=5000"; else export MONGODB_URI="mongodb://$${HEDWIG_MONGO_USER}:$${HEDWIG_MONGO_PASSWORD}@mongodb:27017/hedwig?authSource=hedwig&tls=true&tlsCAFile=/run/mongodb-ca/ca.pem&serverSelectionTimeoutMS=5000"; fi; fi; exec ./hedwig serve'
     environment:
       HEDWIG_ADDR: "${HEDWIG_ADDR:-:3060}"
       HEDWIG_BUILD_TYPE: "${HEDWIG_BUILD_TYPE:-release}"
       HEDWIG_ADMIN_TOKEN: ${HEDWIG_ADMIN_TOKEN:?Set HEDWIG_ADMIN_TOKEN in .env}
       HEDWIG_MONGO_ENABLE_TLS: "${HEDWIG_MONGO_ENABLE_TLS:-true}"
+      HEDWIG_MONGO_USER: "${HEDWIG_MONGO_USER:-hedwig}"
+      HEDWIG_MONGO_PASSWORD: "${HEDWIG_MONGO_PASSWORD:-${HEDWIG_MONGO_USER:-hedwig}}"
       MONGODB_URI: "${MONGODB_URI:-}"
+      HEDWIG_CONFIG: "${HEDWIG_CONFIG:-}"
+      HEDWIG_TEMPLATES_DIR: "${HEDWIG_TEMPLATES_DIR:-/etc/hedwig/templates}"
+      HEDWIG_CONSOLE_DIR: "${HEDWIG_CONSOLE_DIR:-/app/console}"
+      HEDWIG_DEFAULT_LOCALE: "${HEDWIG_DEFAULT_LOCALE:-}"
+      HEDWIG_CONSOLE_USERNAME: "${HEDWIG_CONSOLE_USERNAME:-}"
+      HEDWIG_CONSOLE_PASSWORD: "${HEDWIG_CONSOLE_PASSWORD:-}"
+      HEDWIG_SMTP_HOST: "${HEDWIG_SMTP_HOST:-}"
+      HEDWIG_SMTP_PORT: "${HEDWIG_SMTP_PORT:-}"
+      HEDWIG_SMTP_SECURITY: "${HEDWIG_SMTP_SECURITY:-}"
+      HEDWIG_SMTP_USERNAME: "${HEDWIG_SMTP_USERNAME:-}"
+      HEDWIG_SMTP_PASSWORD: "${HEDWIG_SMTP_PASSWORD:-}"
+      HEDWIG_SMTP_FROM_ADDRESS: "${HEDWIG_SMTP_FROM_ADDRESS:-}"
+      HEDWIG_SMTP_TIMEOUT_SECONDS: "${HEDWIG_SMTP_TIMEOUT_SECONDS:-}"
       HEDWIG_WHATSAPP_ACCESS_TOKEN: "${HEDWIG_WHATSAPP_ACCESS_TOKEN:-}"
       HEDWIG_WHATSAPP_PHONE_NUMBER_ID: "${HEDWIG_WHATSAPP_PHONE_NUMBER_ID:-}"
       HEDWIG_WHATSAPP_WABA_ID: "${HEDWIG_WHATSAPP_WABA_ID:-}"
       HEDWIG_WHATSAPP_APP_SECRET: "${HEDWIG_WHATSAPP_APP_SECRET:-}"
-      HEDWIG_WHATSAPP_WEBHOOK_VERIFY_TOKEN: "${HEDWIG_WHATSAPP_WEBHOOK_VERIFY_TOKEN:-}"
+      HEDWIG_WHATSAPP_VERIFY_TOKEN: "${HEDWIG_WHATSAPP_VERIFY_TOKEN:-}"
       HEDWIG_WHATSAPP_API_VERSION: "${HEDWIG_WHATSAPP_API_VERSION:-}"
-      HEDWIG_CONSOLE_USERNAME: "${HEDWIG_CONSOLE_USERNAME:-}"
-      HEDWIG_CONSOLE_PASSWORD: "${HEDWIG_CONSOLE_PASSWORD:-}"
+      HEDWIG_WHATSAPP_API_BASE_URL: "${HEDWIG_WHATSAPP_API_BASE_URL:-}"
+      HEDWIG_WHATSAPP_TIMEOUT_SECONDS: "${HEDWIG_WHATSAPP_TIMEOUT_SECONDS:-}"
+      HEDWIG_WHATSAPP_PROVIDER: "${HEDWIG_WHATSAPP_PROVIDER:-}"
+      HEDWIG_WHATSAPP_ALLOW_DEFAULTS: "${HEDWIG_WHATSAPP_ALLOW_DEFAULTS:-}"
+      HEDWIG_WHATSAPP_META_DEFAULT_TEMPLATE: "${HEDWIG_WHATSAPP_META_DEFAULT_TEMPLATE:-}"
+      HEDWIG_WHATSAPP_META_DEFAULT_LANGUAGE: "${HEDWIG_WHATSAPP_META_DEFAULT_LANGUAGE:-}"
+      HEDWIG_WHATSAPP_META_DEFAULT_CODE_EXPIRATION_MINUTES: "${HEDWIG_WHATSAPP_META_DEFAULT_CODE_EXPIRATION_MINUTES:-}"
+      HEDWIG_EVOLUTION_URL: "${HEDWIG_EVOLUTION_URL:-}"
+      HEDWIG_EVOLUTION_API_KEY: "${HEDWIG_EVOLUTION_API_KEY:-}"
+      HEDWIG_EVOLUTION_INSTANCE: "${HEDWIG_EVOLUTION_INSTANCE:-}"
+      HEDWIG_EVOLUTION_WEBHOOK_SECRET: "${HEDWIG_EVOLUTION_WEBHOOK_SECRET:-}"
+      HEDWIG_EVOLUTION_TIMEOUT_SECONDS: "${HEDWIG_EVOLUTION_TIMEOUT_SECONDS:-}"
+      HEDWIG_EVOLUTION_DELAY_MS: "${HEDWIG_EVOLUTION_DELAY_MS:-}"
     volumes:
       - hedwig_config:/home/appuser/.config
       - ./templates:/etc/hedwig/templates:rw
@@ -75,8 +127,8 @@ services:
       timeout: 3s
       retries: 5
     depends_on:
-      mongodb:
-        condition: service_healthy
+      mongo-bootstrap:
+        condition: service_completed_successfully
     mem_limit: 256m
 
   edge:

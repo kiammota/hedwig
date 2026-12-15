@@ -13,7 +13,7 @@ Hedwig sends plain-text verification codes through an operator-configured SMTP s
 
 ## SMTP provider configuration
 
-SMTP settings are configured via environment variables (in `.env` for Docker Compose), never in `hedwig.toml`. (Deprecated `HEDWIG_SMTP_*` aliases still work with a startup warning.)
+SMTP settings use the `HEDWIG_SMTP_*` environment variables. For Docker Compose, set them in `.env`; the Compose file passes them to the API container. SMTP settings do not belong in `hedwig.toml`.
 
 | Variable | Default | Notes |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ Templates live on disk in `HEDWIG_TEMPLATES_DIR` (`/etc/hedwig/templates` in Doc
 - One file per service, named `<service>.yaml` or `<service>.yml`.
 - The Hedwig process must be able to write to the templates directory. Docker runs as the non-root `appuser`; ensure the host directory permissions allow the container to create and replace files.
 - `templates/example.yaml.dist` and dotfiles are ignored by the loader.
-- The Web Console can create, edit, validate, and delete service template files using `HEDWIG_ADMIN_TOKEN`. Saves are validated and the active catalog is reloaded immediately, without restarting the API.
+- An admin token is required to create, edit, or delete service template files in the Web Console. An operator session can validate YAML without saving it. Saved files are validated and the active catalog is reloaded immediately, without restarting the API.
 - Changes made directly on disk outside the console are loaded on the next process start.
 
 ### Schema and limits
@@ -78,5 +78,5 @@ Rate-limited requests return `429 Too Many Requests` with a `Retry-After` header
 Run `check` before deploying or after editing templates to validate `hedwig.toml`, all template files, and delivery environment variables without starting the server or connecting to MongoDB:
 
 ```bash
-docker compose run --rm --no-deps hedwig-api ./hedwig check
+docker compose run --rm --no-deps --entrypoint ./hedwig hedwig-api check
 ```

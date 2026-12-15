@@ -7,6 +7,10 @@ services:
     environment:
       HEDWIG_MONGO_ENABLE_TLS: "false"
 
+  mongo-bootstrap:
+    environment:
+      MONGO_TLS: "false"
+
   hedwig-api:
     environment:
       HEDWIG_MONGO_ENABLE_TLS: "false"

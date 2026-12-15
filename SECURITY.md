@@ -15,7 +15,7 @@ Include the affected version, impact, and reproducible steps. Do not include pro
 
 ## Security Model
 
-- **Service-scoped API keys:** every consumer has a separate random `cg_live_` credential. The full key is returned only on creation or rotation; MongoDB stores only its SHA-256 digest.
+- **Service-scoped API keys:** every consumer has a separate random `hw_live_` credential. The full key is returned only on creation or rotation; MongoDB stores only its SHA-256 digest.
 - **Administrative credential:** `HEDWIG_ADMIN_TOKEN` is separate from service keys and is required for `/admin/*` and `/metrics`.
 - **Server-derived service identity:** consumers cannot select `service` in code request bodies. The server maps the presented key to an active service and scopes every code operation by `(service, owner)`.
 - **Revocation and rotation:** revocation immediately disables the current key. Rotation replaces the digest and invalidates the previous key.

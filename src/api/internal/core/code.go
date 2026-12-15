@@ -260,13 +260,13 @@ func AnalyzeCodeSpace(ctx context.Context, expression string, maxCharacters int)
 	return CodeSpaceInfo{Size: count.String(), EntropyBits: iregexp.EntropyBitsForCount(count)}, nil
 }
 
-// GenerateServiceKey generates a new cg_live_ API key and its SHA-256 base64url digest.
+// GenerateServiceKey generates a new hw_live_ API key and its SHA-256 base64url digest.
 func GenerateServiceKey() (plain, hash string, err error) {
 	buf := make([]byte, 32)
 	if _, err = io.ReadFull(secureRandomReader(), buf); err != nil {
 		return "", "", err
 	}
-	plain = "cg_live_" + base64.RawURLEncoding.EncodeToString(buf)
+	plain = "hw_live_" + base64.RawURLEncoding.EncodeToString(buf)
 	digest := sha256.Sum256([]byte(plain))
 	return plain, base64.RawURLEncoding.EncodeToString(digest[:]), nil
 }

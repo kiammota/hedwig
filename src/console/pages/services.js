@@ -120,7 +120,7 @@ export async function renderServicesPage(container) {
       </div>
       ${
         services.length === 0
-          ? renderEmpty("No services registered yet", "Create a service to issue a cg_live_ API key.")
+          ? renderEmpty("No services registered yet", "Create a service to issue a hw_live_ API key.")
           : `
             <div class="table-wrap">
               <table class="table">

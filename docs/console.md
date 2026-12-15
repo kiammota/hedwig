@@ -25,7 +25,7 @@ An admin token can also access the read-only Console endpoints.
 ## Pages
 
 - **Dashboard**: API and MongoDB health, active services, template counts, delivery status, and recent failures.
-- **Services**: Create services, reveal a new `cg_live_...` key once, inspect service details, rotate keys, and revoke services. Requires the admin token.
+- **Services**: Create services, reveal a new `hw_live_...` key once, inspect service details, rotate keys, and revoke services. Requires the admin token.
 - **WhatsApp**: Meta Cloud API configuration status, Evolution API v2 connection status, provider defaults, and recent WhatsApp deliveries.
 - **Templates**: Browse the loaded catalog and validate YAML with an operator session. Reading, saving, and deleting a service's template file requires the admin token. Changes are validated and reloaded immediately.
 - **Deliveries**: Browse paginated delivery history and inspect sanitized delivery details. Filters are `service`, `channel`, `status`, and `q`; pagination uses `page` and `page_size`.

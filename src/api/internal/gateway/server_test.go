@@ -25,8 +25,8 @@ import (
 
 const (
 	testAdminToken = "test-admin-token-with-more-than-32-characters"
-	testAlphaKey   = "cg_live_test_alpha_key"
-	testBetaKey    = "cg_live_test_beta_key"
+	testAlphaKey   = "hw_live_test_alpha_key"
+	testBetaKey    = "hw_live_test_beta_key"
 )
 
 func newTestMemStore() *memory.Store {

@@ -29,6 +29,6 @@ tests {
   test("service key is returned once and service is active", function () {
     expect(res.body.service).to.equal("alpha");
     expect(res.body.active).to.equal(true);
-    expect(res.body.api_key).to.match(/^cg_live_/);
+    expect(res.body.api_key).to.match(/^hw_live_/);
   });
 }

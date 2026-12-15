@@ -22,7 +22,7 @@ Many applications need a short code to confirm an email address, a phone number,
 - Multiple applications share one installation without sharing codes or credentials.
 - Codes are single-use, expire automatically, and limit failed validation attempts.
 - Optional **Email (SMTP)** and **WhatsApp (Meta Cloud API & Evolution API v2)** delivery endpoints generate and send codes without returning the code to the caller.
-- API keys (`cg_live_...`) are stored only as SHA-256 hashes.
+- API keys (`hw_live_...`) are stored only as SHA-256 hashes.
 - The bundled Docker Compose stack uses MongoDB authentication and TLS, with a separate least-privilege application account.
 - Prometheus metrics and structured JSON logs (with automatic redaction of codes, keys, and masked recipients).
 - [Kickstart guide](docs/kickstart.md), [Environment variables](docs/env.md), [Web Console guide](docs/console.md), [OpenAPI specification](docs/openapi.yaml), [Bruno collection](bruno/), [Email delivery guide](docs/email-delivery.md), [WhatsApp delivery guide](docs/whatsapp-delivery.md), and [Code generation guide](docs/code-generation.md).
@@ -213,7 +213,7 @@ Console authentication is **disabled by default** until both environment variabl
 ### Features
 
 - **Dashboard**: API/MongoDB health, active services, template counts, delivery status breakdown, and recent failures/reports.
-- **Services**: List registered services, create new services (one-time `cg_live_...` key reveal), rotate keys, revoke services, and inspect configured channels.
+- **Services**: List registered services, create new services (one-time `hw_live_...` key reveal), rotate keys, revoke services, and inspect configured channels.
 - **WhatsApp**: Provider configuration status (Meta Cloud API `phone_number_id`, `waba_id`, Graph API version, webhook status; Evolution API v2 connection health, rate ceiling, and risk notice) and recent WhatsApp deliveries.
 - **Templates**: Admin-managed service template workspace. Create multiple message keys per service and configure Email (SMTP) and WhatsApp (Meta/Evolution) content independently per locale. Saving validates the YAML and hot-reloads the active catalog.
 - **Deliveries**: Paginated, filterable delivery history (`service`, `channel`, `status`, and free-text `q`) with sanitized detail inspection.

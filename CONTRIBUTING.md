@@ -125,7 +125,7 @@ sh scripts/test-dev-mongo-tls.sh
 
 Hedwig handles authentication codes, API keys, and messaging credentials. Every change must preserve these rules:
 
-- **No secret leakage:** Never log, return in API responses, or expose to browser JS any plain-text verification codes, `cg_live_...` keys (except the one-time create/rotate response), `HEDWIG_ADMIN_TOKEN`, `HEDWIG_CONSOLE_PASSWORD`, session tokens, SMTP passwords, WhatsApp access tokens/app secrets, `provider_message_id`, or raw webhook payloads.
+- **No secret leakage:** Never log, return in API responses, or expose to browser JS any plain-text verification codes, `hw_live_...` keys (except the one-time create/rotate response), `HEDWIG_ADMIN_TOKEN`, `HEDWIG_CONSOLE_PASSWORD`, session tokens, SMTP passwords, WhatsApp access tokens/app secrets, `provider_message_id`, or raw webhook payloads.
 - **No default credentials:** Never hardcode fallback passwords, admin tokens, or API keys. Fail fast on partial configuration (e.g., setting `HEDWIG_CONSOLE_USERNAME` without `HEDWIG_CONSOLE_PASSWORD`).
 - **Constant-time secret comparison:** Always use `crypto/subtle.ConstantTimeCompare` (or the existing `secureEqual` helper) for tokens, passwords, and webhook signatures.
 - **Web Console session & CSRF rules:**

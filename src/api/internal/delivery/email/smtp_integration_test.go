@@ -206,7 +206,7 @@ func TestSMTPIntegrationEndToEndHandlerAndValidate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const alphaKey = "cg_live_test_alpha_key"
+	const alphaKey = "hw_live_test_alpha_key"
 	store := memory.New(core.Service{Name: "alpha", KeyHash: core.HashServiceKey(alphaKey), Active: true})
 	h := gateway.NewServer(store, core.DefaultLimits(), "test-admin-token-with-more-than-32-characters",
 		gateway.WithTemplates(cat),

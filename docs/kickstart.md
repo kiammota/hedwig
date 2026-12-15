@@ -49,7 +49,7 @@ curl http://localhost:3060/hedwig
 
 1. Open `http://localhost:3060/hedwig/console` in your browser.
 2. Sign in with `HEDWIG_CONSOLE_USERNAME` and `HEDWIG_CONSOLE_PASSWORD`.
-3. Go to **Services** -> **Create service** (e.g. `alpha`) and copy the one-time `cg_live_...` API key.
+3. Go to **Services** -> **Create service** (e.g. `alpha`) and copy the one-time `hw_live_...` API key.
 
 Or create a service with the admin API:
 
@@ -64,7 +64,7 @@ curl -s -X POST http://localhost:3060/hedwig/admin/services \
 ## 4. Create, send, and validate a code
 
 ```bash
-export API_KEY="cg_live_..."
+export API_KEY="hw_live_..."
 
 # Create a six-character numeric code for user-1
 curl -s -X POST http://localhost:3060/hedwig \

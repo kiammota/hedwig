@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -22,7 +23,7 @@ func TestRFC9485GenerationAndMatching(t *testing.T) {
 		valid   func(string) bool
 	}{
 		{name: "comma literal", pattern: "A,B", valid: func(value string) bool { return value == "A,B" }},
-		{name: "all RFC single-character escapes", pattern: `\(\)\*\+\-\.\?\[\\\]\^\{\|\}`, valid: func(value string) bool { return value == "()*+-.?[\\]^{|}" }},
+		{name: "safe RFC single-character escapes", pattern: `\(\)\+\-\.\?\[\\\]\^\{\|\}`, valid: func(value string) bool { return value == "()+-.?[\\]^{|}" }},
 		{name: "numeric", pattern: "[0-9]{6}", valid: func(value string) bool { return len(value) == 6 && allIn(value, "0123456789") }},
 		{name: "alphanumeric", pattern: "[A-Z0-9]{4}-[A-Z0-9]{4}", valid: func(value string) bool {
 			return len(value) == 9 && value[4] == '-' && allIn(value[:4]+value[5:], "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
@@ -145,7 +146,9 @@ func TestUnicodeClassesAndEscapes(t *testing.T) {
 		valid   func(string) bool
 	}{
 		{pattern: `[A-F0-5]{8}`, valid: func(s string) bool { return len(s) == 8 && allIn(s, "ABCDEF012345") }},
-		{pattern: `\p{L}{3}`, valid: func(s string) bool { return utf8.RuneCountInString(s) == 3 }},
+		{pattern: `\p{L}{3}`, valid: func(s string) bool {
+			return utf8.RuneCountInString(s) == 3 && allIn(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+		}},
 		{pattern: `[\p{Lu}0-9]{4}`, valid: func(s string) bool { return utf8.RuneCountInString(s) == 4 }},
 		{pattern: `[^0-9]{2}`, valid: func(s string) bool { return utf8.RuneCountInString(s) == 2 && !strings.ContainsAny(s, "0123456789") }},
 		{pattern: `\-\+\?`, valid: func(s string) bool { return s == "-+?" }},
@@ -190,6 +193,29 @@ func TestUnicodeGeneralCategoryIsFilteredToSafeOutputAlphabet(t *testing.T) {
 	}
 }
 
+func TestUnsafeMarkupCharactersCannotBeGenerated(t *testing.T) {
+	for _, pattern := range []string{`"`, `'`, `&`, `<`, `>`, `\*`, `_`, `~`, "`"} {
+		if _, err := Compile(pattern); !errors.Is(err, ErrNoOutput) {
+			t.Errorf("Compile(%q) = %v, want ErrNoOutput for an unsafe message character", pattern, err)
+		}
+	}
+
+	program, err := Compile(`[!-~]{1}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, character := range []rune("\"'&<>*_~`") {
+		if program.Match(string(character)) {
+			t.Errorf("printable range accepted unsafe message character %q", character)
+		}
+	}
+	for _, character := range []rune("!#$%()+,-./0123456789:;=?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^abcdefghijklmnopqrstuvwxyz{}") {
+		if !program.Match(string(character)) {
+			t.Errorf("printable range rejected safe ASCII character %q", character)
+		}
+	}
+}
+
 func TestCaretAndDollarAreLiteralIRegexpCharacters(t *testing.T) {
 	program, err := Compile("^$")
 	if err != nil {
@@ -230,8 +256,8 @@ func TestDotExcludesLineTerminators(t *testing.T) {
 			t.Errorf("dot unexpectedly matched %q", value)
 		}
 	}
-	if !program.Match("A") || !program.Match("~") || program.Match(" ") || program.Match("é") {
-		t.Fatal("dot must be intersected with printable ASCII excluding space")
+	if !program.Match("A") || !program.Match("}") || program.Match("~") || program.Match("*") || program.Match(" ") || program.Match("é") {
+		t.Fatal("dot must be intersected with the safe printable-ASCII alphabet")
 	}
 }
 
@@ -494,42 +520,168 @@ func TestOversizedProgramDoesNotEvictCachedPrograms(t *testing.T) {
 	}
 }
 
-func TestProgramCacheColdCompileWaitHonorsContext(t *testing.T) {
+func TestProgramCacheRejectsColdCompilationWhenAdmissionIsFull(t *testing.T) {
 	cache := NewProgramCache(2)
 	for index := 0; index < cap(cache.compileSlots); index++ {
 		cache.compileSlots <- struct{}{}
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	result := make(chan error, 1)
-	go func() {
-		_, err := cache.CompileContext(ctx, `A{2}`)
-		result <- err
-	}()
-
-	deadline := time.After(time.Second)
-	for cache.Len() == 0 {
-		select {
-		case <-deadline:
-			t.Fatal("cold compilation did not enter the cache")
-		default:
-			time.Sleep(time.Millisecond)
-		}
-	}
-	cancel()
-	select {
-	case err := <-result:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("CompileContext error = %v, want context.Canceled", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("CompileContext did not stop waiting after cancellation")
+	program, err := cache.CompileContext(context.Background(), `A{2}`)
+	if program != nil || !errors.Is(err, ErrCompilationBusy) {
+		t.Fatalf("CompileContext() = (%v, %v), want ErrCompilationBusy", program, err)
 	}
 	for index := 0; index < cap(cache.compileSlots); index++ {
 		<-cache.compileSlots
 	}
 	if cache.Len() != 0 {
-		t.Fatalf("canceled compile left %d cache entries", cache.Len())
+		t.Fatalf("rejected compilation left %d cache entries", cache.Len())
+	}
+}
+
+func TestProgramCacheOwnerCancellationDoesNotContaminateWaiter(t *testing.T) {
+	cache := NewProgramCache(4)
+	started := make(chan struct{})
+	var startOnce sync.Once
+	var calls atomic.Int32
+	cache.compileProgram = func(ctx context.Context, pattern string) (*Program, error) {
+		if calls.Add(1) == 1 {
+			startOnce.Do(func() { close(started) })
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return CompileContext(ctx, pattern)
+	}
+
+	ownerCtx, cancelOwner := context.WithCancel(context.Background())
+	ownerResult := make(chan error, 1)
+	go func() {
+		_, err := cache.CompileContext(ownerCtx, `[A-Z0-9]{8}`)
+		ownerResult <- err
+	}()
+	<-started
+
+	waiterResult := make(chan error, 1)
+	go func() {
+		program, err := cache.CompileContext(context.Background(), `[A-Z0-9]{8}`)
+		if err == nil && (program == nil || !program.Match("ABCD1234")) {
+			err = errors.New("waiter received an invalid compiled program")
+		}
+		waiterResult <- err
+	}()
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		cache.mu.Lock()
+		waiters := 0
+		if entry := cache.entries[`[A-Z0-9]{8}`]; entry != nil {
+			waiters = entry.waiters
+		}
+		cache.mu.Unlock()
+		if waiters == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("waiter did not join the owner's in-flight compilation")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	cancelOwner()
+	if err := <-ownerResult; !errors.Is(err, context.Canceled) {
+		t.Fatalf("owner error = %v, want context.Canceled", err)
+	}
+	select {
+	case err := <-waiterResult:
+		if err != nil {
+			t.Fatalf("live waiter inherited owner's cancellation: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("waiter did not retry compilation after owner cancellation")
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("compile calls = %d, want owner attempt plus waiter retry", got)
+	}
+}
+
+func TestProgramCacheNegativeEntriesAreBoundedAndReused(t *testing.T) {
+	cache := NewProgramCache(4)
+	cache.negativeMax = 8
+	cache.negativeTTL = time.Second
+	var calls atomic.Int32
+	cache.compileProgram = func(ctx context.Context, pattern string) (*Program, error) {
+		calls.Add(1)
+		return CompileContext(ctx, pattern)
+	}
+
+	negativeCases := []struct {
+		pattern string
+		want    error
+	}{
+		{pattern: `\d`, want: ErrInvalidPattern},
+		{pattern: "é", want: ErrNoOutput},
+		{pattern: strings.Repeat("A", MaxPatternBytes+1), want: ErrTooComplex},
+	}
+	for _, test := range negativeCases {
+		for index := 0; index < 2; index++ {
+			if _, err := cache.CompileContext(context.Background(), test.pattern); !errors.Is(err, test.want) {
+				t.Fatalf("CompileContext(%q) error = %v, want %v", test.pattern, err, test.want)
+			}
+		}
+	}
+	if got := calls.Load(); got != int32(len(negativeCases)) {
+		t.Fatalf("deterministic failures compiled %d times, want %d", got, len(negativeCases))
+	}
+
+	for index := 0; index < 40; index++ {
+		pattern := fmt.Sprintf(`\q{%d}`, index)
+		_, _ = cache.CompileContext(context.Background(), pattern)
+	}
+	cache.mu.Lock()
+	negativeLen := len(cache.negative)
+	cache.mu.Unlock()
+	if negativeLen > cache.negativeMax {
+		t.Fatalf("negative cache retained %d entries, maximum is %d", negativeLen, cache.negativeMax)
+	}
+}
+
+func TestProgramCacheNegativeEntriesExpire(t *testing.T) {
+	cache := NewProgramCache(2)
+	cache.negativeTTL = time.Millisecond
+	var calls atomic.Int32
+	cache.compileProgram = func(ctx context.Context, pattern string) (*Program, error) {
+		calls.Add(1)
+		return CompileContext(ctx, pattern)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if _, err := cache.CompileContext(context.Background(), `\d`); !errors.Is(err, ErrInvalidPattern) {
+			t.Fatalf("CompileContext error = %v, want ErrInvalidPattern", err)
+		}
+		if attempt == 0 {
+			time.Sleep(3 * time.Millisecond)
+		}
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("compile calls after negative-cache expiry = %d, want 2", got)
+	}
+}
+
+func TestProgramCacheRetainedMemoryAndEntriesStayWithinLimits(t *testing.T) {
+	cache := NewProgramCache(8)
+	cache.maxBytes = 2 << 20
+	for index := 0; index < 80; index++ {
+		pattern := "A" + strings.Repeat("B", index%48+1)
+		if _, err := cache.CompileContext(context.Background(), pattern); err != nil {
+			t.Fatalf("CompileContext(%q): %v", pattern, err)
+		}
+		cache.mu.Lock()
+		entries, used, maximumEntries, maximumBytes := len(cache.entries), cache.usedBytes, cache.maxEntries, cache.maxBytes
+		cache.mu.Unlock()
+		if entries > maximumEntries {
+			t.Fatalf("cache retained %d entries, maximum is %d", entries, maximumEntries)
+		}
+		if used > maximumBytes {
+			t.Fatalf("cache retained %d bytes, maximum is %d", used, maximumBytes)
+		}
 	}
 }
 
@@ -538,6 +690,21 @@ func TestConcurrentCacheCompilationSharesProgram(t *testing.T) {
 	const workers = 24
 	programs := make([]*Program, workers)
 	errorsFound := make(chan error, workers)
+	var calls atomic.Int32
+	started := make(chan struct{})
+	var startOnce sync.Once
+	release := make(chan struct{})
+	cache.compileProgram = func(ctx context.Context, pattern string) (*Program, error) {
+		calls.Add(1)
+		startOnce.Do(func() { close(started) })
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return CompileContext(ctx, pattern)
+	}
+
 	var wait sync.WaitGroup
 	for index := range programs {
 		wait.Add(1)
@@ -551,10 +718,32 @@ func TestConcurrentCacheCompilationSharesProgram(t *testing.T) {
 			programs[index] = program
 		}(index)
 	}
+	<-started
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		cache.mu.Lock()
+		waiters := 0
+		if entry := cache.entries[`[A-Z0-9]{8}`]; entry != nil {
+			waiters = entry.waiters
+		}
+		cache.mu.Unlock()
+		if waiters == workers-1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d of %d callers joined singleflight", waiters, workers-1)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(release)
 	wait.Wait()
 	close(errorsFound)
 	for err := range errorsFound {
 		t.Fatal(err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("compile calls = %d, want 1", got)
 	}
 	for index := 1; index < len(programs); index++ {
 		if programs[index] != programs[0] {
@@ -640,7 +829,7 @@ func FuzzGeneratedOutputMatchesCompiledProgram(f *testing.F) {
 		if !program.Match(value) {
 			t.Fatalf("generated value %q does not match expression %q", value, pattern)
 		}
-		if len(value) == 0 || len(value) > MaxOutputRunes || !allIn(value, "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~") {
+		if len(value) == 0 || len(value) > MaxOutputRunes || !allIn(value, "!#$%()+,-./0123456789:;=?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^abcdefghijklmnopqrstuvwxyz{}") {
 			t.Fatalf("generated output %q violates output constraints", value)
 		}
 	})

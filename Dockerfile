@@ -20,6 +20,7 @@ COPY src/console ./console
 COPY --from=builder --chown=appuser:appuser /app/hedwig .
 
 ENV HOME=/home/appuser
+ENV GOMEMLIMIT=192MiB
 ENV XDG_CONFIG_HOME=/home/appuser/.config
 ENV HEDWIG_TEMPLATES_DIR=/etc/hedwig/templates \
     HEDWIG_CONSOLE_DIR=/app/console

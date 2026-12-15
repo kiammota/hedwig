@@ -39,9 +39,18 @@ var (
 	ErrNoOutput       = errors.New("I-Regexp cannot produce an allowed non-empty code")
 )
 
-// outputAlphabet is the default code alphabet: printable ASCII without space.
+// outputAlphabet is printable ASCII excluding whitespace and characters that
+// can trigger HTML or WhatsApp formatting when copied into messages.
 // Every generated code is intersected with this set during NFA construction.
-var outputAlphabet = runeSet{{low: '!', high: '~'}}
+var outputAlphabet = runeSet{
+	{low: '!', high: '!'},
+	{low: '#', high: '%'},
+	{low: '(', high: ')'},
+	{low: '+', high: ';'},
+	{low: '=', high: '='},
+	{low: '?', high: '^'},
+	{low: 'a', high: '}'},
+}
 
 // Program is an immutable deterministic automaton compiled from an I-Regexp.
 // Its methods are safe for concurrent use.
@@ -131,6 +140,13 @@ func CompileContext(ctx context.Context, pattern string) (*Program, error) {
 				suffixes := &previous[transition.to]
 				if suffixes.Sign() == 0 {
 					continue
+				}
+				// big.Int multiplication and addition are linear in the number of
+				// machine words. Charge their operand sizes rather than treating
+				// every transition as a constant-cost operation.
+				work := bigIntWordCost(suffixes) + bigIntWordCost(&row[stateID])
+				if err := budget.consume(work); err != nil {
+					return nil, err
 				}
 				contribution := new(big.Int).Mul(new(big.Int).SetUint64(transition.chars.cardinality()), suffixes)
 				row[stateID].Add(&row[stateID], contribution)
@@ -303,7 +319,7 @@ func EntropyBitsForCount(count *big.Int) float64 {
 
 // OutputAlphabetDescription documents the enforced generated-character set.
 func OutputAlphabetDescription() string {
-	return "ASCII printable characters U+0021–U+007E, excluding space"
+	return "85 safe printable ASCII characters; excludes whitespace, non-ASCII, and HTML/WhatsApp formatting markers"
 }
 
 // Match reports whether value is matched by the complete expression.
@@ -331,6 +347,13 @@ func (p *Program) Match(value string) bool {
 type workBudget struct {
 	ctx  context.Context
 	used int
+}
+
+func bigIntWordCost(value *big.Int) int {
+	if value == nil || value.BitLen() == 0 {
+		return 1
+	}
+	return (value.BitLen() + 63) / 64
 }
 
 func (b *workBudget) consume(units int) error {
@@ -651,7 +674,7 @@ func parseEscape(input []rune, index int, inClass bool) (runeSet, int, error) {
 		character = next
 	default:
 		if next == 'd' {
-			return nil, index, fmt.Errorf("%w: \\d is not part of RFC 9485 I-Regexp; use [0-9] for ASCII digits or \\p{Nd} for Unicode decimal digits", ErrInvalidPattern)
+			return nil, index, fmt.Errorf("%w: \\d is not part of RFC 9485 I-Regexp; use [0-9] for ASCII digits (Unicode categories are accepted, but generated output is restricted to the safe ASCII alphabet)", ErrInvalidPattern)
 		}
 		where := "outside a character class"
 		if inClass {

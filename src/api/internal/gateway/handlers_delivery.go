@@ -19,6 +19,20 @@ func retryAfterSeconds(delay time.Duration) int {
 	return seconds
 }
 
+func writeServiceBusy(w http.ResponseWriter, err error) bool {
+	var busyErr *core.ServiceBusyError
+	if !errors.As(err, &busyErr) {
+		return false
+	}
+	retrySec := retryAfterSeconds(busyErr.RetryAfter)
+	w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+	writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+		"error":               busyErr.Message,
+		"retry_after_seconds": retrySec,
+	})
+	return true
+}
+
 func (s *server) sendEmail(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Owner             string            `json:"owner"`
@@ -67,6 +81,9 @@ func (s *server) handleEmailError(w http.ResponseWriter, out core.SendEmailOutpu
 	var valErr *core.ValidationError
 	if errors.As(err, &valErr) {
 		writeError(w, http.StatusBadRequest, valErr.Message)
+		return
+	}
+	if writeServiceBusy(w, err) {
 		return
 	}
 	if errors.Is(err, core.ErrTemplateNotFound) {

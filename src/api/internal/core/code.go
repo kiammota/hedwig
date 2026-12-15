@@ -230,6 +230,9 @@ func GenerateCodeWithMaxCharacters(ctx context.Context, expression string, maxCh
 	if errors.Is(err, iregexp.ErrInvalidPattern) || errors.Is(err, iregexp.ErrTooComplex) || errors.Is(err, iregexp.ErrNoOutput) {
 		return "", &ValidationError{Message: err.Error()}
 	}
+	if errors.Is(err, iregexp.ErrCompilationBusy) {
+		return "", &ServiceBusyError{RetryAfter: time.Second, Message: "code generation is temporarily busy; retry shortly"}
+	}
 	return "", err
 }
 
@@ -244,6 +247,9 @@ func AnalyzeCodeSpace(ctx context.Context, expression string, maxCharacters int)
 	if err != nil {
 		if errors.Is(err, iregexp.ErrInvalidPattern) || errors.Is(err, iregexp.ErrTooComplex) || errors.Is(err, iregexp.ErrNoOutput) {
 			return CodeSpaceInfo{}, &ValidationError{Message: err.Error()}
+		}
+		if errors.Is(err, iregexp.ErrCompilationBusy) {
+			return CodeSpaceInfo{}, &ServiceBusyError{RetryAfter: time.Second, Message: "code generation is temporarily busy; retry shortly"}
 		}
 		return CodeSpaceInfo{}, err
 	}

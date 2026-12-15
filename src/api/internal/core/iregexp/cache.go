@@ -3,12 +3,20 @@ package iregexp
 import (
 	"container/list"
 	"context"
+	"errors"
 	"sync"
+	"time"
 )
 
-const defaultProgramCacheEntries = 256
-const defaultProgramCacheBytes = 32 << 20
-const maxConcurrentCompilations = 8
+const (
+	defaultProgramCacheEntries  = 256
+	defaultProgramCacheBytes    = 32 << 20
+	defaultNegativeCacheEntries = 64
+	defaultNegativeCacheTTL     = 3 * time.Second
+	maxConcurrentCompilations   = 2
+)
+
+var ErrCompilationBusy = errors.New("I-Regexp compilation capacity is temporarily exhausted")
 
 type cacheEntry struct {
 	pattern string
@@ -16,19 +24,34 @@ type cacheEntry struct {
 	program *Program
 	err     error
 	weight  int64
+	element *list.Element
+	waiters int
+}
+
+type negativeCacheEntry struct {
+	pattern   string
+	err       error
+	expiresAt time.Time
+	element   *list.Element
 }
 
 // ProgramCache is a bounded, concurrency-safe LRU cache of immutable compiled
 // I-Regexp programs. Concurrent requests for the same uncached expression
-// share one compilation. Failed or canceled compilations are not retained.
+// share one compilation. Deterministic failures are retained briefly in a
+// separate, much smaller negative cache.
 type ProgramCache struct {
-	mu           sync.Mutex
-	maxEntries   int
-	maxBytes     int64
-	usedBytes    int64
-	entries      map[string]*cacheEntry
-	lru          *list.List
-	compileSlots chan struct{}
+	mu             sync.Mutex
+	maxEntries     int
+	maxBytes       int64
+	usedBytes      int64
+	entries        map[string]*cacheEntry
+	lru            *list.List
+	negativeMax    int
+	negativeTTL    time.Duration
+	negative       map[string]*negativeCacheEntry
+	negativeLRU    *list.List
+	compileSlots   chan struct{}
+	compileProgram func(context.Context, string) (*Program, error)
 }
 
 // NewProgramCache creates a compiled-program cache with at most maxEntries
@@ -38,11 +61,16 @@ func NewProgramCache(maxEntries int) *ProgramCache {
 		maxEntries = 1
 	}
 	return &ProgramCache{
-		maxEntries:   maxEntries,
-		maxBytes:     defaultProgramCacheBytes,
-		entries:      make(map[string]*cacheEntry, maxEntries),
-		lru:          list.New(),
-		compileSlots: make(chan struct{}, maxConcurrentCompilations),
+		maxEntries:     maxEntries,
+		maxBytes:       defaultProgramCacheBytes,
+		entries:        make(map[string]*cacheEntry, maxEntries),
+		lru:            list.New(),
+		negativeMax:    defaultNegativeCacheEntries,
+		negativeTTL:    defaultNegativeCacheTTL,
+		negative:       make(map[string]*negativeCacheEntry, defaultNegativeCacheEntries),
+		negativeLRU:    list.New(),
+		compileSlots:   make(chan struct{}, maxConcurrentCompilations),
+		compileProgram: CompileContext,
 	}
 }
 
@@ -55,7 +83,7 @@ func CompileCachedContext(ctx context.Context, pattern string) (*Program, error)
 }
 
 // CompileContext returns the cached program or compiles the expression once.
-// If all cache entries are currently compiling, the new expression is compiled
+// If all cache entries are currently compiling, a new expression is compiled
 // without being retained rather than growing the cache beyond its hard limit.
 func (c *ProgramCache) CompileContext(ctx context.Context, pattern string) (*Program, error) {
 	if c == nil {
@@ -65,74 +93,186 @@ func (c *ProgramCache) CompileContext(ctx context.Context, pattern string) (*Pro
 		ctx = context.Background()
 	}
 
-	c.mu.Lock()
-	if entry, ok := c.entries[pattern]; ok {
-		if element := c.findElementLocked(entry); element != nil {
-			c.lru.MoveToFront(element)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		ready := entry.ready
-		c.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-ready:
-			return entry.program, entry.err
-		}
-	}
 
-	for len(c.entries) >= c.maxEntries && c.evictOldestReadyLocked(nil) {
-	}
-	if len(c.entries) >= c.maxEntries {
-		c.mu.Unlock()
-		return c.compileWithAdmission(ctx, pattern)
-	}
-
-	entry := &cacheEntry{pattern: pattern, ready: make(chan struct{})}
-	c.entries[pattern] = entry
-	c.lru.PushFront(entry)
-	c.mu.Unlock()
-
-	program, err := c.compileWithAdmission(ctx, pattern)
-
-	c.mu.Lock()
-	entry.program = program
-	entry.err = err
-	if err != nil {
-		delete(c.entries, pattern)
-		c.removeEntryLocked(entry)
-	} else {
-		entry.weight = estimateProgramBytes(program)
-		if entry.weight > c.maxBytes {
-			// An uncacheable large program must not evict useful smaller entries.
-			delete(c.entries, pattern)
-			c.removeEntryLocked(entry)
-		} else {
-			for (len(c.entries) > c.maxEntries || c.usedBytes+entry.weight > c.maxBytes) && c.evictOldestReadyLocked(entry) {
+		c.mu.Lock()
+		if entry, ok := c.entries[pattern]; ok {
+			if entry.element != nil {
+				c.lru.MoveToFront(entry.element)
 			}
-			if len(c.entries) > c.maxEntries || c.usedBytes+entry.weight > c.maxBytes {
+			entry.waiters++
+			ready := entry.ready
+			c.mu.Unlock()
+
+			select {
+			case <-ctx.Done():
+				c.mu.Lock()
+				entry.waiters--
+				c.mu.Unlock()
+				return nil, ctx.Err()
+			case <-ready:
+				c.mu.Lock()
+				entry.waiters--
+				c.mu.Unlock()
+				if isContextErr(entry.err) {
+					if err := ctx.Err(); err != nil {
+						return nil, err
+					}
+					// The owner canceled its compilation. That failure belongs to
+					// the owner, not to this live waiter; retry as a new owner.
+					continue
+				}
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				return entry.program, entry.err
+			}
+		}
+
+		if err := c.negativeErrorLocked(pattern, time.Now()); err != nil {
+			c.mu.Unlock()
+			if contextErr := ctx.Err(); contextErr != nil {
+				return nil, contextErr
+			}
+			return nil, err
+		}
+
+		for len(c.entries) >= c.maxEntries && c.evictOldestReadyLocked(nil) {
+		}
+		if len(c.entries) >= c.maxEntries {
+			// All retained entries are still compiling. Avoid evicting an
+			// in-flight singleflight entry; compile this distinct pattern
+			// without caching it instead.
+			c.mu.Unlock()
+			return c.compileWithAdmission(ctx, pattern)
+		}
+
+		entry := &cacheEntry{pattern: pattern, ready: make(chan struct{})}
+		entry.element = c.lru.PushFront(entry)
+		c.entries[pattern] = entry
+		c.mu.Unlock()
+
+		program, err := c.compileWithAdmission(ctx, pattern)
+
+		c.mu.Lock()
+		entry.program = program
+		entry.err = err
+		if err != nil {
+			if c.entries[pattern] == entry {
 				delete(c.entries, pattern)
+			}
+			c.removeEntryLocked(entry)
+			if isDeterministicCompileError(err) {
+				c.addNegativeLocked(pattern, err, time.Now())
+			}
+		} else {
+			entry.weight = estimateProgramBytes(program)
+			if entry.weight > c.maxBytes {
+				// An uncacheable large program must not evict useful smaller entries.
+				if c.entries[pattern] == entry {
+					delete(c.entries, pattern)
+				}
 				c.removeEntryLocked(entry)
 			} else {
-				c.usedBytes += entry.weight
+				for (len(c.entries) > c.maxEntries || c.usedBytes+entry.weight > c.maxBytes) && c.evictOldestReadyLocked(entry) {
+				}
+				if len(c.entries) > c.maxEntries || c.usedBytes+entry.weight > c.maxBytes {
+					if c.entries[pattern] == entry {
+						delete(c.entries, pattern)
+					}
+					c.removeEntryLocked(entry)
+				} else {
+					c.usedBytes += entry.weight
+				}
 			}
 		}
+		close(entry.ready)
+		c.mu.Unlock()
+		return program, err
 	}
-	close(entry.ready)
-	c.mu.Unlock()
-	return program, err
 }
 
-// compileWithAdmission bounds simultaneous cold-cache compilations. Cached
-// programs are returned before this gate and remain freely reusable. Waiting
-// callers honor their own context instead of receiving a capacity error.
+// compileWithAdmission bounds simultaneous cold-cache compilations. Admission
+// is deliberately non-blocking: saturated callers receive a retryable 503
+// instead of accumulating an unbounded queue of goroutines.
 func (c *ProgramCache) compileWithAdmission(ctx context.Context, pattern string) (*Program, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	select {
 	case c.compileSlots <- struct{}{}:
 		defer func() { <-c.compileSlots }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	default:
+		return nil, ErrCompilationBusy
 	}
-	return CompileContext(ctx, pattern)
+	compile := c.compileProgram
+	if compile == nil {
+		compile = CompileContext
+	}
+	return compile(ctx, pattern)
+}
+
+func isContextErr(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func isDeterministicCompileError(err error) bool {
+	return errors.Is(err, ErrTooComplex) || errors.Is(err, ErrInvalidPattern) || errors.Is(err, ErrNoOutput)
+}
+
+func (c *ProgramCache) negativeErrorLocked(pattern string, now time.Time) error {
+	entry, ok := c.negative[pattern]
+	if !ok {
+		return nil
+	}
+	if !now.Before(entry.expiresAt) {
+		c.removeNegativeLocked(entry)
+		return nil
+	}
+	if entry.element != nil {
+		c.negativeLRU.MoveToFront(entry.element)
+	}
+	return entry.err
+}
+
+func (c *ProgramCache) addNegativeLocked(pattern string, err error, now time.Time) {
+	if c.negativeMax < 1 || c.negativeTTL <= 0 {
+		return
+	}
+	if existing := c.negative[pattern]; existing != nil {
+		existing.err = err
+		existing.expiresAt = now.Add(c.negativeTTL)
+		if existing.element != nil {
+			c.negativeLRU.MoveToFront(existing.element)
+		}
+		return
+	}
+	for len(c.negative) >= c.negativeMax {
+		oldest := c.negativeLRU.Back()
+		if oldest == nil {
+			break
+		}
+		c.removeNegativeLocked(oldest.Value.(*negativeCacheEntry))
+	}
+	entry := &negativeCacheEntry{pattern: pattern, err: err, expiresAt: now.Add(c.negativeTTL)}
+	entry.element = c.negativeLRU.PushFront(entry)
+	c.negative[pattern] = entry
+}
+
+func (c *ProgramCache) removeNegativeLocked(entry *negativeCacheEntry) {
+	if entry == nil {
+		return
+	}
+	if c.negative[entry.pattern] == entry {
+		delete(c.negative, entry.pattern)
+	}
+	if entry.element != nil {
+		c.negativeLRU.Remove(entry.element)
+		entry.element = nil
+	}
 }
 
 // Len returns the number of retained or currently compiling expressions.
@@ -145,19 +285,12 @@ func (c *ProgramCache) Len() int {
 	return len(c.entries)
 }
 
-func (c *ProgramCache) findElementLocked(entry *cacheEntry) *list.Element {
-	for element := c.lru.Front(); element != nil; element = element.Next() {
-		if element.Value.(*cacheEntry) == entry {
-			return element
-		}
-	}
-	return nil
-}
-
 func (c *ProgramCache) removeEntryLocked(entry *cacheEntry) {
-	if element := c.findElementLocked(entry); element != nil {
-		c.lru.Remove(element)
+	if entry == nil || entry.element == nil {
+		return
 	}
+	c.lru.Remove(entry.element)
+	entry.element = nil
 }
 
 func (c *ProgramCache) evictOldestReadyLocked(exclude *cacheEntry) bool {
@@ -168,9 +301,14 @@ func (c *ProgramCache) evictOldestReadyLocked(exclude *cacheEntry) bool {
 		}
 		select {
 		case <-entry.ready:
-			delete(c.entries, entry.pattern)
+			if c.entries[entry.pattern] == entry {
+				delete(c.entries, entry.pattern)
+			}
 			c.usedBytes -= entry.weight
-			c.lru.Remove(element)
+			if c.usedBytes < 0 {
+				c.usedBytes = 0
+			}
+			c.removeEntryLocked(entry)
 			return true
 		default:
 		}

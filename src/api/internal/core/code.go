@@ -227,7 +227,7 @@ func GenerateCodeWithMaxCharacters(ctx context.Context, expression string, maxCh
 	if err == nil {
 		return code, nil
 	}
-	if errors.Is(err, iregexp.ErrInvalidPattern) || errors.Is(err, iregexp.ErrTooComplex) || errors.Is(err, iregexp.ErrNoOutput) {
+	if errors.Is(err, iregexp.ErrInvalidPattern) || errors.Is(err, iregexp.ErrTooComplex) || errors.Is(err, iregexp.ErrNoOutput) || errors.Is(err, iregexp.ErrUnsafeOutput) {
 		return "", &ValidationError{Message: err.Error()}
 	}
 	if errors.Is(err, iregexp.ErrCompilationBusy) {
@@ -245,7 +245,7 @@ func AnalyzeCodeSpace(ctx context.Context, expression string, maxCharacters int)
 	}
 	program, err := iregexp.CompileCachedContext(ctx, expression)
 	if err != nil {
-		if errors.Is(err, iregexp.ErrInvalidPattern) || errors.Is(err, iregexp.ErrTooComplex) || errors.Is(err, iregexp.ErrNoOutput) {
+		if errors.Is(err, iregexp.ErrInvalidPattern) || errors.Is(err, iregexp.ErrTooComplex) || errors.Is(err, iregexp.ErrNoOutput) || errors.Is(err, iregexp.ErrUnsafeOutput) {
 			return CodeSpaceInfo{}, &ValidationError{Message: err.Error()}
 		}
 		if errors.Is(err, iregexp.ErrCompilationBusy) {

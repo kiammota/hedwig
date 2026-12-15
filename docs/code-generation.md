@@ -57,13 +57,22 @@ For example, `\d{6}` is invalid. Use `[0-9]{6}` instead.
 
 ## Safe output alphabet
 
-Every generated code uses a safe subset of printable ASCII. Space, controls, all non-ASCII characters, and the following formatting-sensitive characters are excluded: `&`, `<`, `>`, `"`, `'`, `*`, `_`, `~`, and the backtick. This prevents HTML-sensitive text from being emitted into e-mail templates and prevents WhatsApp bold, italic, strikethrough, and monospace markers from being formed by generated codes. The output alphabet contains 85 ASCII characters.
+Every generated code uses this exact 85-character subset of printable ASCII (shown literally):
 
-The parser first validates the full I-Regexp expression. During NFA construction, each character set is intersected with the safe output alphabet. This is an explicit generation policy, not a rewrite of the submitted expression: `.` and broad Unicode categories can describe larger sets, but only safe ASCII members can be emitted. An expression whose language has no non-empty string after this intersection is rejected. For example, `\n`, `\p{Cn}`, a literal `é`, and a range such as `[à-ú]` cannot produce a code. `\p{L}` can produce ASCII letters only; `\p{Nd}` can produce ASCII digits `0`–`9`, but never Arabic-Indic digits.
+```text
+!#$%()+,-./0123456789:;=?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^abcdefghijklmnopqrstuvwxyz{|}
+```
+
+Space, controls, all non-ASCII characters, and the formatting-sensitive characters `&`, `<`, `>`, `"`, `'`, `*`, `_`, `~`, and the backtick are excluded. This prevents HTML-sensitive text from being emitted into e-mail templates and prevents WhatsApp bold, italic, strikethrough, and monospace markers from being formed by generated codes.
+
+The parser first validates the full I-Regexp expression. During NFA construction, each character set is intersected with the safe output alphabet. This is an explicit generation policy, not a rewrite of the submitted expression: `.` and broad Unicode categories can describe larger sets, but only safe ASCII members can be emitted. An expression whose language has no non-empty string after this intersection is rejected with `ErrUnsafeOutput` when characters were removed by the policy. For example, `HW_[0-9]{4}`, `12 34`, `\n`, `\p{Cn}`, a literal `é`, and a range such as `[à-ú]` cannot produce a code because they require excluded characters. `\p{L}` can produce ASCII letters only; `\p{Nd}` can produce ASCII digits `0`–`9`, but never Arabic-Indic digits.
+
+Character classes are intersected as well. For example, `[A-Z_]{6}` remains valid but generates only uppercase ASCII letters; `_` is removed from the class, and the code-space size is therefore `26^6`, not `27^6`. Prefer writing the intended safe class explicitly (`[A-Z]{6}`) to avoid that surprise. `Program.Match` tests membership in this filtered generation language, not whether an arbitrary value matches the unfiltered I-Regexp expression.
 
 ## Length rules
 
-Every generated code contains between **1 and 256 characters**. The expression input is limited to **1,024 UTF-8 bytes**.
+Every generated code contains between **1 and 256 characters**. The expression input is limited to **1,024 UTF-8 bytes**. Open-ended quantifiers such as `[0-9]+` are intersected with the applicable maximum, so their eligible language includes every length up to that ceiling and uniform sampling is over all those strings (not uniform by length). Service callers should choose an explicit maximum length with `GenerateWithMax` / `GenerateCodeWithMaxCharacters` and evaluate `CodeSpaceSizeUpTo` / `EntropyBitsUpTo` for that same ceiling. The HTTP service currently uses 256 for general code creation and 15 for WhatsApp; a configurable per-service `max_length` and minimum-entropy policy are not yet part of its schema and are not inferred by the I-Regexp engine.
+
 
 The quantifiers `*`, `+`, `?`, and `{m,}` are interpreted as language operators. Hedwig does not enumerate every possible result and does not truncate an overlong result. It computes exact completion counts for lengths up to the applicable limit, then generates only complete matches. A lower bound above 256 is rejected when the repeated body cannot match the empty string. If the body is nullable, required repetitions beyond 256 can be satisfied by empty matches; at most 256 repetitions can contribute a character to an allowed output. For example, `(a?){300}` can still produce non-empty strings up to the global output ceiling. Upper bounds above 256 are intersected with that ceiling.
 
@@ -77,7 +86,7 @@ For every remaining length and DFA state, the compiler stores the exact number o
 
 The compiled program exposes the exact code-space size (`CodeSpaceSize` / `CodeSpaceSizeUpTo`) and its entropy in bits (`EntropyBits` / `EntropyBitsUpTo`). `core.AnalyzeCodeSpace` provides the same information to internal Go callers as a decimal string plus a `float64` bit estimate. The size is kept as a string so large counts are not rounded by JSON number consumers. This information is currently an internal core capability; the HTTP response contract is unchanged.
 
-Because the `regex` expression remains a per-request field, Hedwig compiles it on first use and reuses the immutable program from a bounded LRU cache keyed by the exact expression. Concurrent requests for the same uncached expression share one compilation. The process-wide cache retains at most 256 expressions and approximately 32 MiB of estimated compiled-program memory. The negative cache retains at most 64 deterministic compilation failures (`ErrInvalidPattern`, `ErrTooComplex`, and `ErrNoOutput`) for three seconds. Canceled compilations are never negatively cached. At most two cold compilations run simultaneously; further distinct cache misses are rejected immediately with `503 Service Unavailable` and `Retry-After`, rather than accumulating an unbounded queue. Requests for an expression already being compiled continue to share that compilation. The admission bound applies only to cold misses: generation from an already compiled program has no global generation semaphore.
+Because the `regex` expression remains a per-request field, Hedwig compiles it on first use and reuses the immutable program from a bounded LRU cache keyed by the exact expression. A request pattern is checked for its 1,024-byte limit and valid UTF-8 before it is used as a cache key, so malformed or oversized values do not occupy positive or negative cache entries. A retained entry is capped at 2 MiB; larger programs are returned to the current callers but are not retained and do not evict smaller entries. Concurrent requests for the same uncached expression share one compilation. The process-wide cache retains at most 256 expressions and approximately 32 MiB of estimated compiled-program memory. The negative cache retains at most 64 deterministic compilation failures (`ErrInvalidPattern`, `ErrTooComplex`, `ErrNoOutput`, and `ErrUnsafeOutput`) for three seconds. Canceled compilations are never negatively cached. At most two cold compilations run simultaneously; further distinct cache misses are rejected immediately with `503 Service Unavailable` and `Retry-After`, rather than accumulating an unbounded queue. Requests for an expression already being compiled continue to share that compilation. The admission bound applies only to cold misses: generation from an already compiled program has no global generation semaphore. The current service/template schema does not declare pinned regex presets, per-service compilation quotas, or a switch that disables caller-supplied `regex`; therefore this cache is a process-wide resource bound, not tenant isolation. Those controls need an explicit service-policy schema and defaults before they can be safely enabled without changing existing service behavior.
 
 The current implementation applies these limits:
 
@@ -91,7 +100,7 @@ The current implementation applies these limits:
 | DFA interval segments accumulated during determinization | 131,072 |
 | Interval events per DFA state | 131,072 |
 | Work budget per compilation | 10,000,000 charged work units |
-| Retained compiled-program cache | 256 entries / 32 MiB estimated memory |
+| Retained compiled-program cache | 256 entries / 32 MiB estimated memory / 2 MiB per entry |
 | Negative compilation cache | 64 entries / 3-second TTL |
 | Simultaneous cold compilations | 2 (additional cold misses fail fast with 503) |
 | Go runtime memory target in the Docker image | `GOMEMLIMIT=192MiB` |

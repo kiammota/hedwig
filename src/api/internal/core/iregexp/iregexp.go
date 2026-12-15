@@ -37,6 +37,7 @@ var (
 	ErrInvalidPattern = errors.New("invalid I-Regexp")
 	ErrTooComplex     = errors.New("I-Regexp exceeds the processing limits")
 	ErrNoOutput       = errors.New("I-Regexp cannot produce an allowed non-empty code")
+	ErrUnsafeOutput   = errors.New("I-Regexp requires characters outside the safe output alphabet")
 )
 
 // outputAlphabet is printable ASCII excluding whitespace and characters that
@@ -129,6 +130,7 @@ func CompileContext(ctx context.Context, pattern string) (*Program, error) {
 			completionCounts[0][i].SetInt64(1)
 		}
 	}
+	var multiplier, contribution big.Int
 	for remaining := 1; remaining <= MaxOutputRunes; remaining++ {
 		row := make([]big.Int, len(states))
 		previous := completionCounts[remaining-1]
@@ -148,8 +150,9 @@ func CompileContext(ctx context.Context, pattern string) (*Program, error) {
 				if err := budget.consume(work); err != nil {
 					return nil, err
 				}
-				contribution := new(big.Int).Mul(new(big.Int).SetUint64(transition.chars.cardinality()), suffixes)
-				row[stateID].Add(&row[stateID], contribution)
+				multiplier.SetUint64(transition.chars.cardinality())
+				contribution.Mul(&multiplier, suffixes)
+				row[stateID].Add(&row[stateID], &contribution)
 			}
 		}
 		completionCounts[remaining] = row
@@ -165,6 +168,9 @@ func CompileContext(ctx context.Context, pattern string) (*Program, error) {
 		}
 	}
 	if spaceSize.Sign() == 0 {
+		if automaton.filteredOutput {
+			return nil, ErrUnsafeOutput
+		}
 		return nil, ErrNoOutput
 	}
 	return &Program{
@@ -213,6 +219,29 @@ func (p *Program) GenerateContextWithMax(ctx context.Context, random io.Reader, 
 	if err != nil {
 		return "", fmt.Errorf("secure random source: %w", err)
 	}
+	return p.unrankContext(ctx, rank, maxRunes)
+}
+
+// unrankContext returns the string at rank in the lexicographic code-space
+// ordering restricted to maxRunes. The rank is not modified.
+func (p *Program) unrankContext(ctx context.Context, rank *big.Int, maxRunes int) (string, error) {
+	if p == nil || rank == nil {
+		return "", errors.New("compiled I-Regexp rank is invalid")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if maxRunes < MinOutputRunes {
+		return "", ErrNoOutput
+	}
+	if maxRunes > MaxOutputRunes {
+		maxRunes = MaxOutputRunes
+	}
+	spaceSize := p.CodeSpaceSizeUpTo(maxRunes)
+	if rank.Sign() < 0 || rank.Cmp(spaceSize) >= 0 {
+		return "", errors.New("compiled I-Regexp code-space index is invalid")
+	}
+	rank = new(big.Int).Set(rank)
 	length := 0
 	for _, candidate := range p.feasibleLengths {
 		if candidate > maxRunes {
@@ -322,7 +351,10 @@ func OutputAlphabetDescription() string {
 	return "85 safe printable ASCII characters; excludes whitespace, non-ASCII, and HTML/WhatsApp formatting markers"
 }
 
-// Match reports whether value is matched by the complete expression.
+// Match reports whether value belongs to the compiled generation language.
+// This is the original I-Regexp language intersected with the safe output
+// alphabet and the 1..256-rune output-length range; it is not a raw regex
+// match for values containing excluded characters.
 func (p *Program) Match(value string) bool {
 	if p == nil || !utf8.ValidString(value) {
 		return false
@@ -1087,9 +1119,10 @@ type nfaState struct {
 }
 
 type nfa struct {
-	states []nfaState
-	start  int
-	accept int
+	states         []nfaState
+	start          int
+	accept         int
+	filteredOutput bool
 }
 
 type fragment struct {
@@ -1111,6 +1144,20 @@ type compileTask struct {
 	kind  taskKind
 	node  *syntaxNode
 	count int
+}
+
+func sameRuneSet(left, right runeSet) bool {
+	// Parser-produced sets and intersections are already normalized. Compare
+	// them directly so the diagnostic adds no second sort on the compile path.
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
 }
 
 func buildNFA(root *syntaxNode, budget *workBudget) (*nfa, error) {
@@ -1166,6 +1213,9 @@ func buildNFA(root *syntaxNode, budget *workBudget) (*nfa, error) {
 				// controls, whitespace, bidi marks, and zero-width characters from
 				// ever reaching downstream delivery providers.
 				allowed := node.chars.intersect(outputAlphabet)
+				if !sameRuneSet(node.chars, allowed) {
+					machine.filteredOutput = true
+				}
 				if len(allowed) > 0 {
 					machine.states[start].edges = append(machine.states[start].edges, nfaEdge{chars: allowed, to: end})
 				}
@@ -1306,35 +1356,36 @@ type intervalEvent struct {
 func determinize(machine *nfa, budget *workBudget) ([]dfaState, int, error) {
 	visited := make([]uint32, len(machine.states))
 	var visitEpoch uint32
+	var closureStack, closureOutput []int
 	closure := func(seed []int) ([]int, error) {
 		visitEpoch++
 		if visitEpoch == 0 {
 			clear(visited)
 			visitEpoch = 1
 		}
-		stack := append([]int(nil), seed...)
-		for len(stack) > 0 {
+		closureStack = append(closureStack[:0], seed...)
+		for len(closureStack) > 0 {
 			if err := budget.consume(1); err != nil {
 				return nil, err
 			}
-			stateID := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
+			stateID := closureStack[len(closureStack)-1]
+			closureStack = closureStack[:len(closureStack)-1]
 			if stateID < 0 || stateID >= len(machine.states) || visited[stateID] == visitEpoch {
 				continue
 			}
 			visited[stateID] = visitEpoch
-			stack = append(stack, machine.states[stateID].epsilon...)
+			closureStack = append(closureStack, machine.states[stateID].epsilon...)
 		}
 		if err := budget.consume(len(visited)); err != nil {
 			return nil, err
 		}
-		out := make([]int, 0)
+		closureOutput = closureOutput[:0]
 		for index, epoch := range visited {
 			if epoch == visitEpoch {
-				out = append(out, index)
+				closureOutput = append(closureOutput, index)
 			}
 		}
-		return out, nil
+		return closureOutput, nil
 	}
 
 	states := make([]dfaState, 0)
@@ -1370,11 +1421,21 @@ func determinize(machine *nfa, budget *workBudget) ([]dfaState, int, error) {
 	}
 	totalTransitions := 0
 	totalRanges := 0
+	// Reuse per-state scratch buffers. The determinizer processes one DFA state
+	// at a time, and addState copies each closure subset before the next call.
+	events := make([]intervalEvent, 0)
+	active := make([]int, len(machine.states))
+	byTarget := make(map[int]runeSet)
+	var seeds []int
 	for currentID := 0; currentID < len(states); currentID++ {
 		if err := budget.consume(1); err != nil {
 			return nil, 0, err
 		}
-		events := make([]intervalEvent, 0)
+		events = events[:0]
+		clear(active)
+		for target, ranges := range byTarget {
+			byTarget[target] = ranges[:0]
+		}
 		for _, nfaID := range states[currentID].subset {
 			for _, edge := range machine.states[nfaID].edges {
 				for _, interval := range edge.chars {
@@ -1398,8 +1459,6 @@ func determinize(machine *nfa, budget *workBudget) ([]dfaState, int, error) {
 			continue
 		}
 		heapSort(events, func(left, right intervalEvent) bool { return left.position < right.position })
-		active := make([]int, len(machine.states))
-		byTarget := make(map[int]runeSet)
 		previous := events[0].position
 		for eventIndex := 0; eventIndex < len(events); {
 			position := events[eventIndex].position
@@ -1407,7 +1466,7 @@ func determinize(machine *nfa, budget *workBudget) ([]dfaState, int, error) {
 				if err := budget.consume(len(active)); err != nil {
 					return nil, 0, err
 				}
-				seeds := make([]int, 0)
+				seeds = seeds[:0]
 				for target, count := range active {
 					if count > 0 {
 						seeds = append(seeds, target)
@@ -1446,6 +1505,9 @@ func determinize(machine *nfa, budget *workBudget) ([]dfaState, int, error) {
 
 		transitions := make([]dfaTransition, 0, len(byTarget))
 		for target, ranges := range byTarget {
+			if len(ranges) == 0 {
+				continue
+			}
 			ranges = normalizeRuneSet(ranges)
 			if len(ranges) > 0 {
 				transitions = append(transitions, dfaTransition{chars: ranges, to: target})

@@ -22,6 +22,17 @@ func TestCodeGenerationProducesRegexMatch(t *testing.T) {
 	}
 }
 
+func TestUnsafeRegexOutputIsReportedAsValidationError(t *testing.T) {
+	_, err := core.GenerateCode(context.Background(), `HW_[0-9]{4}`)
+	var validationErr *core.ValidationError
+	if !errors.As(err, &validationErr) {
+		t.Fatalf("GenerateCode error = %v, want ValidationError", err)
+	}
+	if !strings.Contains(validationErr.Message, "safe output alphabet") {
+		t.Fatalf("validation message = %q, want safe-output explanation", validationErr.Message)
+	}
+}
+
 func TestAnalyzeCodeSpaceReturnsExactCountAndChannelLimit(t *testing.T) {
 	full, err := core.AnalyzeCodeSpace(context.Background(), `[0-9]{1,2}`, 0)
 	if err != nil {

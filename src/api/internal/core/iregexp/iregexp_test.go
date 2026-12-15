@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"regexp"
 	"strings"
 	"sync"
@@ -123,7 +124,7 @@ func TestAllRFCUnicodeGeneralCategoryNamesCompile(t *testing.T) {
 	}
 	for _, category := range categories {
 		_, err := Compile(`\p{` + category + `}`)
-		if err != nil && !errors.Is(err, ErrNoOutput) {
+		if err != nil && !errors.Is(err, ErrNoOutput) && !errors.Is(err, ErrUnsafeOutput) {
 			t.Errorf("RFC Unicode category %q was rejected as invalid syntax: %v", category, err)
 		}
 	}
@@ -173,8 +174,8 @@ func TestUnicodeClassesAndEscapes(t *testing.T) {
 
 func TestUnicodeGeneralCategoryIsFilteredToSafeOutputAlphabet(t *testing.T) {
 	for _, pattern := range []string{`\p{Cn}`, `\p{C}`, `\p{Cf}`, `\p{Zs}`} {
-		if _, err := Compile(pattern); !errors.Is(err, ErrNoOutput) {
-			t.Errorf("Compile(%q) = %v, want ErrNoOutput after safe-alphabet filtering", pattern, err)
+		if _, err := Compile(pattern); !errors.Is(err, ErrUnsafeOutput) {
+			t.Errorf("Compile(%q) = %v, want ErrUnsafeOutput after safe-alphabet filtering", pattern, err)
 		}
 	}
 	program, err := Compile(`\P{Lu}`)
@@ -194,10 +195,19 @@ func TestUnicodeGeneralCategoryIsFilteredToSafeOutputAlphabet(t *testing.T) {
 }
 
 func TestUnsafeMarkupCharactersCannotBeGenerated(t *testing.T) {
-	for _, pattern := range []string{`"`, `'`, `&`, `<`, `>`, `\*`, `_`, `~`, "`"} {
-		if _, err := Compile(pattern); !errors.Is(err, ErrNoOutput) {
-			t.Errorf("Compile(%q) = %v, want ErrNoOutput for an unsafe message character", pattern, err)
+	for _, pattern := range []string{`"`, `'`, `&`, `<`, `>`, `\*`, `_`, `~`, "`", `HW_[0-9]{4}`, `12 34`} {
+		if _, err := Compile(pattern); !errors.Is(err, ErrUnsafeOutput) {
+			t.Errorf("Compile(%q) = %v, want ErrUnsafeOutput for a required character outside the safe alphabet", pattern, err)
 		}
+	}
+
+	// Optional members outside the alphabet are filtered out, not generated.
+	class, err := Compile(`[A-Z_]{6}`)
+	if err != nil {
+		t.Fatalf("Compile([A-Z_]{6}): %v", err)
+	}
+	if got, want := class.CodeSpaceSize().String(), "308915776"; got != want {
+		t.Fatalf("filtered character-class space = %s, want 26^6 = %s", got, want)
 	}
 
 	program, err := Compile(`[!-~]{1}`)
@@ -209,7 +219,7 @@ func TestUnsafeMarkupCharactersCannotBeGenerated(t *testing.T) {
 			t.Errorf("printable range accepted unsafe message character %q", character)
 		}
 	}
-	for _, character := range []rune("!#$%()+,-./0123456789:;=?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^abcdefghijklmnopqrstuvwxyz{}") {
+	for _, character := range []rune("!#$%()+,-./0123456789:;=?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^abcdefghijklmnopqrstuvwxyz{|}") {
 		if !program.Match(string(character)) {
 			t.Errorf("printable range rejected safe ASCII character %q", character)
 		}
@@ -232,8 +242,8 @@ func TestCaretAndDollarAreLiteralIRegexpCharacters(t *testing.T) {
 
 func TestNonASCIIOutputIsRejected(t *testing.T) {
 	for _, pattern := range []string{"é", `[😀-🙏]{1}`} {
-		if _, err := Compile(pattern); !errors.Is(err, ErrNoOutput) {
-			t.Errorf("Compile(%q) = %v, want ErrNoOutput for non-ASCII-only language", pattern, err)
+		if _, err := Compile(pattern); !errors.Is(err, ErrUnsafeOutput) {
+			t.Errorf("Compile(%q) = %v, want ErrUnsafeOutput for non-ASCII-only language", pattern, err)
 		}
 	}
 	program, err := Compile(`\p{Nd}{1}`)
@@ -323,6 +333,9 @@ func TestInvalidAndUnsupportedExpressions(t *testing.T) {
 	nullable, err := Compile(`(a?){300}`)
 	if err != nil {
 		t.Fatalf("nullable body with a large repeat bound should retain short non-empty outputs: %v", err)
+	}
+	if got := nullable.CodeSpaceSize().String(); got != "256" {
+		t.Fatalf("(a?){300} code-space size = %s, want 256 non-empty strings", got)
 	}
 	for index := 0; index < 20; index++ {
 		value, generateErr := nullable.GenerateContext(context.Background(), crand.Reader)
@@ -465,6 +478,120 @@ func TestExactCodeSpaceAndEntropy(t *testing.T) {
 	}
 	if got := digits.CodeSpaceSize().String(); got != "10000" {
 		t.Fatalf("four-digit code-space size = %s, want 10000", got)
+	}
+	for _, test := range []struct {
+		pattern string
+		want    string
+	}{
+		{pattern: `.{1}`, want: "85"},
+		{pattern: `[0-9]{6}`, want: "1000000"},
+	} {
+		program, compileErr := Compile(test.pattern)
+		if compileErr != nil {
+			t.Fatalf("Compile(%q): %v", test.pattern, compileErr)
+		}
+		if got := program.CodeSpaceSize().String(); got != test.want {
+			t.Errorf("CodeSpaceSize(%q) = %s, want %s", test.pattern, got, test.want)
+		}
+	}
+}
+
+func TestOpenQuantifierSupportsExplicitLengthAndEntropyCeiling(t *testing.T) {
+	program, err := Compile(`[0-9]+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := program.CodeSpaceSizeUpTo(15).String(), "1111111111111110"; got != want {
+		t.Fatalf("15-character bounded code-space = %s, want %s", got, want)
+	}
+	if entropy := program.EntropyBitsUpTo(15); entropy < 49.9 || entropy > 50.1 {
+		t.Fatalf("15-character bounded entropy = %.4f bits, want approximately 50", entropy)
+	}
+	for index := 0; index < 50; index++ {
+		value, generateErr := program.GenerateContextWithMax(context.Background(), crand.Reader, 15)
+		if generateErr != nil {
+			t.Fatal(generateErr)
+		}
+		if length := utf8.RuneCountInString(value); length < 1 || length > 15 {
+			t.Fatalf("[0-9]+ generated %d characters with a 15-character ceiling", length)
+		}
+	}
+}
+
+func TestUnrankingIsBijectiveOverSmallCodeSpaces(t *testing.T) {
+	for _, pattern := range []string{`.{1}`, `[A-B]{1,2}`, `(A|B)[0-1]?`} {
+		program, err := Compile(pattern)
+		if err != nil {
+			t.Fatalf("Compile(%q): %v", pattern, err)
+		}
+		spaceSize := program.CodeSpaceSize()
+		seen := make(map[string]struct{}, int(spaceSize.Int64()))
+		for rank := new(big.Int); rank.Cmp(spaceSize) < 0; rank.Add(rank, big.NewInt(1)) {
+			value, unrankErr := program.unrankContext(context.Background(), rank, MaxOutputRunes)
+			if unrankErr != nil {
+				t.Fatalf("unrank %s for %q: %v", rank, pattern, unrankErr)
+			}
+			if !program.Match(value) {
+				t.Fatalf("rank %s produced %q, which Match rejected for %q", rank, value, pattern)
+			}
+			if _, duplicate := seen[value]; duplicate {
+				t.Fatalf("rank %s produced duplicate value %q for %q", rank, value, pattern)
+			}
+			seen[value] = struct{}{}
+		}
+		if got := len(seen); int64(got) != spaceSize.Int64() {
+			t.Fatalf("%q produced %d unique values, code-space size is %s", pattern, got, spaceSize)
+		}
+	}
+}
+
+func TestProgramCacheValidatesPatternBeforeUsingCache(t *testing.T) {
+	cache := NewProgramCache(4)
+	var calls atomic.Int32
+	cache.compileProgram = func(ctx context.Context, pattern string) (*Program, error) {
+		calls.Add(1)
+		return CompileContext(ctx, pattern)
+	}
+
+	invalidUTF8 := string([]byte{'A', 0xff})
+	for _, test := range []struct {
+		pattern string
+		want    error
+	}{
+		{pattern: strings.Repeat("A", 1<<20), want: ErrTooComplex},
+		{pattern: invalidUTF8, want: ErrInvalidPattern},
+	} {
+		if _, err := cache.CompileContext(context.Background(), test.pattern); !errors.Is(err, test.want) {
+			t.Errorf("CompileContext(pattern length %d) = %v, want %v", len(test.pattern), err, test.want)
+		}
+	}
+	cache.mu.Lock()
+	entries, negative := len(cache.entries), len(cache.negative)
+	cache.mu.Unlock()
+	if entries != 0 || negative != 0 {
+		t.Fatalf("early validation created cache entries: positive=%d negative=%d", entries, negative)
+	}
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("early validation invoked compiler %d times, want zero", got)
+	}
+}
+
+func TestProgramCacheDoesNotRetainAnOversizedSingleProgram(t *testing.T) {
+	cache := NewProgramCache(4)
+	cache.maxEntryBytes = 1
+	first, err := cache.CompileContext(context.Background(), `A`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cache.Len() != 0 || cache.usedBytes != 0 {
+		t.Fatalf("oversized one-byte-budget entry was retained: len=%d bytes=%d", cache.Len(), cache.usedBytes)
+	}
+	second, err := cache.CompileContext(context.Background(), `A`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second {
+		t.Fatal("oversized program unexpectedly came from the cache")
 	}
 }
 
@@ -618,7 +745,7 @@ func TestProgramCacheNegativeEntriesAreBoundedAndReused(t *testing.T) {
 		want    error
 	}{
 		{pattern: `\d`, want: ErrInvalidPattern},
-		{pattern: "é", want: ErrNoOutput},
+		{pattern: "é", want: ErrUnsafeOutput},
 		{pattern: strings.Repeat("A", MaxPatternBytes+1), want: ErrTooComplex},
 	}
 	for _, test := range negativeCases {
@@ -628,8 +755,8 @@ func TestProgramCacheNegativeEntriesAreBoundedAndReused(t *testing.T) {
 			}
 		}
 	}
-	if got := calls.Load(); got != int32(len(negativeCases)) {
-		t.Fatalf("deterministic failures compiled %d times, want %d", got, len(negativeCases))
+	if got := calls.Load(); got != int32(len(negativeCases)-1) {
+		t.Fatalf("deterministic failures compiled %d times, want %d (oversized input is rejected before compilation)", got, len(negativeCases)-1)
 	}
 
 	for index := 0; index < 40; index++ {
@@ -829,7 +956,7 @@ func FuzzGeneratedOutputMatchesCompiledProgram(f *testing.F) {
 		if !program.Match(value) {
 			t.Fatalf("generated value %q does not match expression %q", value, pattern)
 		}
-		if len(value) == 0 || len(value) > MaxOutputRunes || !allIn(value, "!#$%()+,-./0123456789:;=?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^abcdefghijklmnopqrstuvwxyz{}") {
+		if len(value) == 0 || len(value) > MaxOutputRunes || !allIn(value, "!#$%()+,-./0123456789:;=?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^abcdefghijklmnopqrstuvwxyz{|}") {
 			t.Fatalf("generated output %q violates output constraints", value)
 		}
 	})

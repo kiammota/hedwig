@@ -70,3 +70,17 @@ func BenchmarkCompilePeakHeap(b *testing.B) {
 	sampler.Wait()
 	b.ReportMetric(float64(peak.Load())/(1024*1024), "peak-live-heap-MiB")
 }
+
+// BenchmarkCompileWorstCaseLargeClasses exercises a high-state expression
+// whose character classes cover most of the safe output alphabet. It is
+// intentionally uncached so each iteration measures the full compile path.
+func BenchmarkCompileWorstCaseLargeClasses(b *testing.B) {
+	pattern := `([!-~]){1,256}`
+	b.ReportAllocs()
+	b.ResetTimer()
+	for index := 0; index < b.N; index++ {
+		if _, err := CompileContext(context.Background(), pattern); err != nil {
+			b.Fatalf("CompileContext(worst-case classes): %v", err)
+		}
+	}
+}

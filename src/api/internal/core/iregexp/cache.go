@@ -4,16 +4,19 @@ import (
 	"container/list"
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
-	defaultProgramCacheEntries  = 256
-	defaultProgramCacheBytes    = 32 << 20
-	defaultNegativeCacheEntries = 64
-	defaultNegativeCacheTTL     = 3 * time.Second
-	maxConcurrentCompilations   = 2
+	defaultProgramCacheEntries    = 256
+	defaultProgramCacheBytes      = 32 << 20
+	defaultProgramCacheEntryBytes = 2 << 20
+	defaultNegativeCacheEntries   = 64
+	defaultNegativeCacheTTL       = 3 * time.Second
+	maxConcurrentCompilations     = 2
 )
 
 var ErrCompilationBusy = errors.New("I-Regexp compilation capacity is temporarily exhausted")
@@ -43,6 +46,7 @@ type ProgramCache struct {
 	mu             sync.Mutex
 	maxEntries     int
 	maxBytes       int64
+	maxEntryBytes  int64
 	usedBytes      int64
 	entries        map[string]*cacheEntry
 	lru            *list.List
@@ -63,6 +67,7 @@ func NewProgramCache(maxEntries int) *ProgramCache {
 	return &ProgramCache{
 		maxEntries:     maxEntries,
 		maxBytes:       defaultProgramCacheBytes,
+		maxEntryBytes:  defaultProgramCacheEntryBytes,
 		entries:        make(map[string]*cacheEntry, maxEntries),
 		lru:            list.New(),
 		negativeMax:    defaultNegativeCacheEntries,
@@ -86,6 +91,14 @@ func CompileCachedContext(ctx context.Context, pattern string) (*Program, error)
 // If all cache entries are currently compiling, a new expression is compiled
 // without being retained rather than growing the cache beyond its hard limit.
 func (c *ProgramCache) CompileContext(ctx context.Context, pattern string) (*Program, error) {
+	// Reject oversized or malformed input before using it as a cache key. This
+	// also keeps large attacker-controlled strings out of the negative cache.
+	if len(pattern) > MaxPatternBytes {
+		return nil, fmt.Errorf("%w: expression exceeds %d UTF-8 bytes", ErrTooComplex, MaxPatternBytes)
+	}
+	if !utf8.ValidString(pattern) {
+		return nil, fmt.Errorf("%w: expression is not valid UTF-8", ErrInvalidPattern)
+	}
 	if c == nil {
 		return CompileContext(ctx, pattern)
 	}
@@ -170,7 +183,7 @@ func (c *ProgramCache) CompileContext(ctx context.Context, pattern string) (*Pro
 			}
 		} else {
 			entry.weight = estimateProgramBytes(program)
-			if entry.weight > c.maxBytes {
+			if entry.weight > c.maxEntryBytes || entry.weight > c.maxBytes {
 				// An uncacheable large program must not evict useful smaller entries.
 				if c.entries[pattern] == entry {
 					delete(c.entries, pattern)
@@ -220,7 +233,8 @@ func isContextErr(err error) bool {
 }
 
 func isDeterministicCompileError(err error) bool {
-	return errors.Is(err, ErrTooComplex) || errors.Is(err, ErrInvalidPattern) || errors.Is(err, ErrNoOutput)
+	return errors.Is(err, ErrTooComplex) || errors.Is(err, ErrInvalidPattern) ||
+		errors.Is(err, ErrNoOutput) || errors.Is(err, ErrUnsafeOutput)
 }
 
 func (c *ProgramCache) negativeErrorLocked(pattern string, now time.Time) error {

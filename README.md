@@ -1,12 +1,19 @@
-# Hedwig API
+# Hedwig
 
-Self-hosted service for generating, storing, delivering (email & WhatsApp), and validating temporary single-use verification codes.
+<div align="center">
+
+<img width="2560" height="800" alt="hedwig-banner" src="https://github.com/user-attachments/assets/a062fdeb-8157-46bd-b6dc-f94fdb3eb99e" />
 
 ![Go](https://img.shields.io/badge/Go-00ADD8?style=flat&logo=go&logoColor=white)
 ![MongoDB](https://img.shields.io/badge/MongoDB-47A248?style=flat&logo=mongodb&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat&logo=docker&logoColor=white)
 ![Nginx](https://img.shields.io/badge/Nginx-009639?style=flat&logo=nginx&logoColor=white)
 ![Prometheus](https://img.shields.io/badge/Prometheus-E6522C?style=flat&logo=prometheus&logoColor=white)
+
+**Self-hosted service for generating, storing, delivering (email & WhatsApp), and validating temporary single-use verification codes.**
+
+</div>
+
 
 ## Overview
 

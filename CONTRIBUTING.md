@@ -10,7 +10,7 @@ Hedwig is released under the [GNU General Public License v2.0](LICENSE). All con
 
 ## 1. Architecture & Layering Rules
 
-Hedwig uses a strict layered architecture inside `src/internal/`, enforced automatically by `src/internal/architecture_test.go` (`TestLayeredArchitectureImports`). Builds and tests will fail if a package imports a forbidden layer.
+Hedwig uses a strict layered architecture inside `src/api/internal/`, enforced automatically by `src/api/internal/architecture_test.go` (`TestLayeredArchitectureImports`). Builds and tests will fail if a package imports a forbidden layer.
 
 | Package | Allowed Imports | Responsibility |
 |---|---|---|
@@ -21,18 +21,18 @@ Hedwig uses a strict layered architecture inside `src/internal/`, enforced autom
 | `internal/delivery/catalog` | Stdlib, `internal/core`, `go.yaml.in/yaml/v3` | YAML template loading, locale fallback, and validation |
 | `internal/delivery/email` | Stdlib, `internal/core`, `github.com/wneessen/go-mail` | SMTP sender |
 | `internal/delivery/whatsapp` | Stdlib, `internal/core` | Meta Cloud API client, error classifier, and webhook signature verification |
-| `internal/gateway` | Stdlib, `internal/core`, `internal/delivery/whatsapp` | HTTP router, auth middleware, handlers, metrics, Web Console API, and embedded SPA |
-| `src/main.go` | All internal packages | Dependency wiring and `serve` / `check` subcommand dispatch |
-| `src/tools/fakegraph` | Go standard library only | Local Meta Graph API simulator for development and testing |
+| `internal/gateway` | Stdlib, `internal/core`, `internal/delivery/whatsapp` | HTTP router, auth middleware, handlers, metrics, and Web Console API |
+| `src/api/main.go` | All internal packages | Dependency wiring and `serve` / `check` subcommand dispatch |
+| `src/api/tools/fakegraph` | Go standard library only | Local Meta Graph API simulator for development and testing |
 
-**Key rule:** Never import `store/*` or `delivery/email` or `delivery/catalog` into `gateway`. Define interfaces (ports) in `internal/core` and inject implementations from `src/main.go`.
+**Key rule:** Never import `store/*` or `delivery/email` or `delivery/catalog` into `gateway`. Define interfaces (ports) in `internal/core` and inject implementations from `src/api/main.go`.
 
 ---
 
 ## 2. Local Development Setup
 
 ### Prerequisites
-- **Go**: version declared in `src/go.mod`
+- **Go**: version declared in `src/api/go.mod`
 - **Docker & Docker Compose**: for running MongoDB (and optional `fakegraph` / Nginx edge)
 - **Node.js 18+** *(optional, for Web Console frontend checks)*: zero external `npm` dependencies are used
 
@@ -63,7 +63,7 @@ Hedwig uses a strict layered architecture inside `src/internal/`, enforced autom
 ### Running the Go binary directly
 
 ```bash
-cd src
+cd src/api
 go build -o hedwig .
 ./hedwig check    # validates config and template YAML files without starting HTTP
 ./hedwig serve    # starts the API and Web Console
@@ -73,10 +73,10 @@ go build -o hedwig .
 
 ## 3. Running Tests & Checks
 
-Before opening a pull request, run all checks from `src/`:
+Before opening a pull request, run the API checks from `src/api/`:
 
 ```bash
-cd src
+cd src/api
 gofmt -w .
 go vet ./...
 go test -race -count=1 ./...
@@ -93,13 +93,19 @@ HEDWIG_TEST_MONGODB_URI="mongodb://localhost:27017/?directConnection=true" \
 
 ### Web Console Frontend Checks
 
-The Web Console (`src/internal/gateway/console/`) uses zero-dependency ES2022 modules embedded into the Go binary via `//go:embed console`. Verify syntax and unit tests with Node.js:
+Run these commands from the repository root (after the Go checks):
 
 ```bash
-for f in src/internal/gateway/console/*.js src/internal/gateway/console/pages/*.js; do
+cd ../..
+```
+
+The Web Console (`src/console/`) uses zero-dependency ES2022 modules and is served as static files by the API. Verify syntax and unit tests with Node.js:
+
+```bash
+for f in src/console/*.js src/console/pages/*.js; do
   node --check "$f"
 done
-node --test src/internal/gateway/console/console_test.mjs
+node --test src/console/console_test.mjs src/console/template_api_test.mjs
 ```
 
 ### Shell Script Checks
@@ -139,9 +145,9 @@ Hedwig handles authentication codes, API keys, and messaging credentials. Every 
 5. Update `docs/openapi.yaml`, `bruno/`, and `README.md`.
 
 ### Adding or changing Web Console views
-1. Keep the frontend dependency-free (plain ES2022 modules + CSS in `src/internal/gateway/console/`).
+1. Keep the frontend dependency-free (plain ES2022 modules + CSS in `src/console/`).
 2. Route all HTTP calls through `api.js` so `credentials: "same-origin"`, `X-Requested-With`, and `401` handling stay consistent.
-3. Add or update unit tests in `src/internal/gateway/console/console_test.mjs` and backend API tests in `src/internal/gateway/console_test.go`.
+3. Add or update unit tests in `src/console/console_test.mjs` and backend API tests in `src/api/internal/gateway/console_test.go`.
 
 ### Adding or changing documentation / Bruno requests
 1. Keep Markdown guides concise, accurate, and aligned with actual environment variable names (`HEDWIG_*`).

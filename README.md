@@ -64,7 +64,7 @@ All responses are JSON (except `GET /hedwig/webhooks/whatsapp` challenge and `GE
 | `POST` | `/hedwig/admin/services/{service}/rotate-key` | Admin | Issue a new API key |
 | `DELETE` | `/hedwig/admin/services/{service}` | Admin | Revoke a service |
 | `GET` | `/hedwig/metrics` | Admin | Prometheus metrics |
-| `GET` | `/` | None | Embedded Web Console SPA |
+| `GET` | `/` | None | Web Console SPA |
 | `POST` | `/hedwig/console/api/login`, `/hedwig/console/api/logout` | Console | Operator session login & logout |
 | `GET` | `/hedwig/console/api/session` | None / Console | Check current operator session status |
 | `GET` | `/hedwig/console/api/overview`, `/hedwig/console/api/settings` | Console | Installation overview & diagnostics |
@@ -119,10 +119,10 @@ evolution_max_per_minute = 30
 
 ## Local development & testing
 
-Requirements: the Go version declared in [`src/go.mod`](src/go.mod) and a reachable MongoDB instance for integration tests.
+Requirements: the Go version declared in [`src/api/go.mod`](src/api/go.mod) and a reachable MongoDB instance for integration tests.
 
 ```bash
-cd src
+cd src/api
 go build -o hedwig .
 ./hedwig check
 go test -race ./...
@@ -186,7 +186,7 @@ Verify connectivity and send a test code (`000000`) without needing MongoDB:
 
 ## Web Console
 
-Hedwig includes an embedded administrative Web Console served directly from the `hedwig-api` binary at `/hedwig/console` (for example `http://127.0.0.1:3060/hedwig/console`).
+Hedwig includes an administrative Web Console served by the API from the separate `src/console/` static frontend at `/hedwig/console` (for example `http://127.0.0.1:3060/hedwig/console`).
 
 ### Configuration
 
@@ -216,38 +216,18 @@ Console authentication is **disabled by default** until both environment variabl
 ```text
 .
 ├── src/
-│   ├── main.go                          Wiring and subcommand dispatch (serve | check | test-send)
-│   ├── check.go                         Configuration, template, and online provider validator
-│   ├── test_send.go                     Terminal test-send command (no MongoDB required)
-│   ├── internal/
-│   │   ├── core/                        Domain rules, ports, and use cases (stdlib only)
-│   │   ├── store/
-│   │   │   ├── mongo/                   MongoDB repository implementation
-│   │   │   └── memory/                  In-memory store for tests
-│   │   ├── delivery/
-│   │   │   ├── catalog/                 YAML template loader & validator + built-in defaults
-│   │   │   ├── email/                   SMTP sender
-│   │   │   └── whatsapp/
-│   │   │       ├── meta/                Meta Graph API client, error classifier, webhooks
-│   │   │       └── evolution/           Evolution API v2 client, health poller, webhooks
-│   │   ├── gateway/                     HTTP router, auth, handlers, console API & embedded SPA
-│   │   ├── config/                      TOML limits, env aliases, OS config paths
-│   │   └── architecture_test.go         Import-layering enforcement test
-│   └── tools/
-│       ├── fakegraph/                   Stdlib-only local Meta Graph API simulator
-│       └── fakeevolution/               Stdlib-only local Evolution API v2 simulator
+│   ├── api/                             Go API module and runtime
+│   │   ├── main.go                      Wiring and subcommand dispatch
+│   │   ├── internal/                    Domain, storage, delivery, gateway, config
+│   │   └── tools/                       Local provider simulators
+│   └── console/                         Standalone ES2022 frontend (HTML, CSS, JS)
 ├── docs/
-│   ├── kickstart.md                     Step-by-step local quickstart
-│   ├── console.md                       Web Console guide & security model
-│   ├── openapi.yaml                     OpenAPI 3.1 specification
-│   ├── email-delivery.md                SMTP & template guide
-│   └── whatsapp-delivery.md             WhatsApp Cloud API & webhook guide
-├── templates/                           Service YAML templates (example.yaml.dist)
-├── bruno/                               Bruno request collection
-├── deploy/nginx/                        Optional TLS and rate-limiting proxy
-├── .github/workflows/                   CI pipeline
-├── docker-compose.yml                   MongoDB, hedwig-api, and optional edge proxy
-├── docker-compose.dev.yml               Local fakegraph + fakeevolution overlay
+├── templates/
+├── bruno/
+├── deploy/nginx/
+├── .github/workflows/
+├── docker-compose.yml
+├── docker-compose.dev.yml
 ├── Dockerfile
 └── .env.example
 ```

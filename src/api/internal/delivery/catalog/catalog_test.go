@@ -270,7 +270,7 @@ func TestLoadTemplatesDuplicateAndOversizeAndNonRegular(t *testing.T) {
 
 func TestExampleDistIgnoredAndLoadsWhenRenamed(t *testing.T) {
 	dir := t.TempDir()
-	distBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "templates", "example.yaml.dist"))
+	distBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "templates", "example.yaml.dist"))
 	if err != nil {
 		t.Fatalf("read example.yaml.dist: %v", err)
 	}

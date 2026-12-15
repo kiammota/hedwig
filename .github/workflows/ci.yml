@@ -13,10 +13,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Run console unit tests
+        run: node --test src/console/console_test.mjs src/console/template_api_test.mjs
+
       - uses: actions/setup-go@v5
         with:
-          go-version-file: src/go.mod
-          cache-dependency-path: src/go.sum
+          go-version-file: src/api/go.mod
+          cache-dependency-path: src/api/go.sum
 
       - name: Test local MongoDB TLS certificate helper
         run: |
@@ -86,19 +89,19 @@ jobs:
           exit 1
 
       - name: Download dependencies
-        working-directory: src
+        working-directory: src/api
         run: go mod download
 
       - name: Run static analysis
-        working-directory: src
+        working-directory: src/api
         run: go vet ./...
 
       - name: Run tests with race detector (MongoDB TLS enabled)
-        working-directory: src
+        working-directory: src/api
         run: go test -race -count=1 ./...
 
       - name: Verify formatting
-        working-directory: src
+        working-directory: src/api
         run: test -z "$(gofmt -l .)"
 
       - name: Validate Docker Compose configuration

@@ -1,6 +1,6 @@
 # Web Console
 
-Hedwig serves an embedded administrative Web Console at `/hedwig/console` (for example `http://localhost:3060/hedwig/console`).
+Hedwig serves the administrative Web Console from the separate `src/console/` frontend at `/hedwig/console`. Set `HEDWIG_CONSOLE_DIR` when the frontend directory is not at the default development path; Docker configures this automatically. (for example `http://localhost:3060/hedwig/console`).
 
 ## Enabling login
 

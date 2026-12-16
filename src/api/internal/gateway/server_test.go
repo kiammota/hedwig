@@ -143,7 +143,7 @@ func TestCodeCreationRateLimitReturns429(t *testing.T) {
 	limits.MaxCodeCreationsPerOwnerPerHour = 1
 	h := gateway.NewServer(store, limits, testAdminToken)
 
-	if status, _, _ := serviceRequest(t, h, "POST", "/hedwig", `{"owner":"limited-owner","regex":"[0-9]{8}"}`); status != http.StatusCreated {
+	if status, _ := serviceRequest(t, h, "POST", "/hedwig", `{"owner":"limited-owner","regex":"[0-9]{8}"}`); status != http.StatusCreated {
 		t.Fatalf("first creation = %d, want 201", status)
 	}
 	status, body, headers := doRequest(t, h, "POST", "/hedwig", `{"owner":"limited-owner","regex":"[0-9]{8}"}`, testAlphaKey)

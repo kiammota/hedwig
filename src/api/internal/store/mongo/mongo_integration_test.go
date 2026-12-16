@@ -287,7 +287,7 @@ func TestMongoStoreIntegration(t *testing.T) {
 			t.Fatalf("AllowRecipient %d = %v, %v", i+1, allowed, rcErr)
 		}
 	}
-	allowed, err = store.AllowRecipient(ctx, "integration:hash1", slotNow, time.Hour, 2)
+	allowed, err := store.AllowRecipient(ctx, "integration:hash1", slotNow, time.Hour, 2)
 	if err != nil || allowed {
 		t.Fatalf("AllowRecipient 3rd = %v, %v, want false", allowed, err)
 	}

@@ -224,7 +224,7 @@ func (d *Deliveries) SendEmail(ctx context.Context, in SendEmailInput) (SendEmai
 	}
 
 	maskedTo := MaskEmail(to)
-	cdKey := "cd:" + in.Service + ":" + owner + ":email"
+	cdKey := in.Service + ":" + owner + ":email"
 	cooldown := time.Duration(d.limits.SendCooldownSeconds) * time.Second
 
 	out := SendEmailOutput{
@@ -245,8 +245,7 @@ func (d *Deliveries) SendEmail(ctx context.Context, in SendEmailInput) (SendEmai
 		return out, &RateLimitedError{RetryAfter: retryAfter, Message: "send cooldown active"}
 	}
 
-	hourBucket := now.Truncate(time.Hour).Unix()
-	rcKey := fmt.Sprintf("rc:%s:%s:%d", in.Service, HashRecipient(in.Service, strings.ToLower(to)), hourBucket)
+	rcKey := fmt.Sprintf("%s:%s", in.Service, HashRecipient(in.Service, strings.ToLower(to)))
 	allowed, err := d.limiter.AllowRecipient(ctx, rcKey, now, time.Hour, d.limits.SendMaxPerRecipientPerHour)
 	if err != nil {
 		_ = d.limiter.ReleaseSendSlot(ctx, cdKey, now)
@@ -424,7 +423,7 @@ func (d *Deliveries) SendWhatsApp(ctx context.Context, in SendWhatsAppInput) (Se
 		ExpiresAt: expiresAt,
 	}
 
-	cdKey := "cd:" + in.Service + ":" + owner + ":whatsapp"
+	cdKey := in.Service + ":" + owner + ":whatsapp"
 	cooldown := time.Duration(d.limits.SendCooldownSeconds) * time.Second
 
 	acquired, retryAfter, err := d.limiter.AcquireSendSlot(ctx, cdKey, now, cooldown)
@@ -435,8 +434,7 @@ func (d *Deliveries) SendWhatsApp(ctx context.Context, in SendWhatsAppInput) (Se
 		return out, &RateLimitedError{RetryAfter: retryAfter, Message: "send cooldown active"}
 	}
 
-	hourBucket := now.Truncate(time.Hour).Unix()
-	rcKey := fmt.Sprintf("rc:%s:%s:%d", in.Service, rcHash, hourBucket)
+	rcKey := fmt.Sprintf("%s:%s", in.Service, rcHash)
 	allowed, err := d.limiter.AllowRecipient(ctx, rcKey, now, time.Hour, d.limits.SendMaxPerRecipientPerHour)
 	if err != nil {
 		_ = d.limiter.ReleaseSendSlot(ctx, cdKey, now)
@@ -563,12 +561,39 @@ func (d *Deliveries) GetDelivery(ctx context.Context, service, id string) (Deliv
 	return item, nil
 }
 
+const webhookDeliveryLookupRetries = 2
+
+func waitForWebhookDelivery(ctx context.Context, attempt int) error {
+	delay := time.Duration(attempt+1) * 20 * time.Millisecond
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 // ApplyStatusUpdate applies a webhook status update idempotently and invalidates codes on failure.
+// A provider can emit its webhook before Send returns and stores the provider message ID;
+// retry an unmatched lookup briefly to avoid losing that event in the race.
 func (d *Deliveries) ApplyStatusUpdate(ctx context.Context, providerMsgID string, status DeliveryStatus, errorCode *int) (Delivery, bool, error) {
 	if providerMsgID == "" {
 		return Delivery{}, false, nil
 	}
-	deliv, updated, err := d.deliveries.UpdateDeliveryStatusByProviderID(ctx, providerMsgID, status, errorCode, d.now().UTC())
+	var deliv Delivery
+	var updated bool
+	var err error
+	for attempt := 0; attempt <= webhookDeliveryLookupRetries; attempt++ {
+		deliv, updated, err = d.deliveries.UpdateDeliveryStatusByProviderID(ctx, providerMsgID, status, errorCode, d.now().UTC())
+		if err != nil || updated || deliv.ID != "" || attempt == webhookDeliveryLookupRetries {
+			break
+		}
+		if err := waitForWebhookDelivery(ctx, attempt); err != nil {
+			return Delivery{}, false, err
+		}
+	}
 	if err != nil {
 		return Delivery{}, false, err
 	}
@@ -583,7 +608,18 @@ func (d *Deliveries) ReportButton(ctx context.Context, contextMsgID string) (Del
 	if contextMsgID == "" {
 		return Delivery{}, false, nil
 	}
-	deliv, updated, err := d.deliveries.MarkDeliveryReportedByProviderID(ctx, contextMsgID, d.now().UTC())
+	var deliv Delivery
+	var updated bool
+	var err error
+	for attempt := 0; attempt <= webhookDeliveryLookupRetries; attempt++ {
+		deliv, updated, err = d.deliveries.MarkDeliveryReportedByProviderID(ctx, contextMsgID, d.now().UTC())
+		if err != nil || updated || deliv.ID != "" || attempt == webhookDeliveryLookupRetries {
+			break
+		}
+		if err := waitForWebhookDelivery(ctx, attempt); err != nil {
+			return Delivery{}, false, err
+		}
+	}
 	if err != nil {
 		return Delivery{}, false, err
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"hedwig/internal/core"
@@ -30,6 +31,13 @@ func (s *server) raw(w http.ResponseWriter, r *http.Request) {
 	}
 	code, err := s.codes.Raw(r.Context(), req.Regex)
 	if err != nil {
+		var rateErr *core.RateLimitedError
+		if errors.As(err, &rateErr) {
+			retrySec := retryAfterSeconds(rateErr.RetryAfter)
+			w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": rateErr.Message, "retry_after_seconds": retrySec})
+			return
+		}
 		var valErr *core.ValidationError
 		if errors.As(err, &valErr) {
 			writeError(w, http.StatusBadRequest, valErr.Message)
@@ -57,6 +65,13 @@ func (s *server) create(w http.ResponseWriter, r *http.Request) {
 	service := serviceFromContext(r.Context())
 	item, err := s.codes.Create(r.Context(), service, req.Owner, req.Regex, req.ExpirationSeconds)
 	if err != nil {
+		var rateErr *core.RateLimitedError
+		if errors.As(err, &rateErr) {
+			retrySec := retryAfterSeconds(rateErr.RetryAfter)
+			w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": rateErr.Message, "retry_after_seconds": retrySec})
+			return
+		}
 		var valErr *core.ValidationError
 		if errors.As(err, &valErr) {
 			writeError(w, http.StatusBadRequest, valErr.Message)
@@ -83,6 +98,13 @@ func (s *server) validate(w http.ResponseWriter, r *http.Request) {
 	service := serviceFromContext(r.Context())
 	owner, valid, err := s.codes.Validate(r.Context(), service, req.Owner, req.Code)
 	if err != nil {
+		var rateErr *core.RateLimitedError
+		if errors.As(err, &rateErr) {
+			retrySec := retryAfterSeconds(rateErr.RetryAfter)
+			w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": rateErr.Message, "retry_after_seconds": retrySec})
+			return
+		}
 		var valErr *core.ValidationError
 		if errors.As(err, &valErr) {
 			writeError(w, http.StatusBadRequest, valErr.Message)

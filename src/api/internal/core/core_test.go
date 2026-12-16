@@ -69,6 +69,105 @@ func TestValidCodeRequiresASCIIAlphanumericAndLengthBounds(t *testing.T) {
 	}
 }
 
+func TestVerificationCodeHMACIsScopedAndNonReversibleLooking(t *testing.T) {
+	t.Setenv("HEDWIG_HASH_KEY", strings.Repeat("hash-key-test-", 4))
+	first := core.HashVerificationCode("alpha", "owner-1", "123456")
+	if len(first) != 64 || first == "123456" {
+		t.Fatalf("unexpected verification code digest %q", first)
+	}
+	if got := core.HashVerificationCode("alpha", "owner-1", "123456"); got != first {
+		t.Fatalf("same inputs produced different hashes: %q != %q", got, first)
+	}
+	if got := core.HashVerificationCode("beta", "owner-1", "123456"); got == first {
+		t.Fatal("verification code digest must be bound to service")
+	}
+	if got := core.HashVerificationCode("alpha", "owner-2", "123456"); got == first {
+		t.Fatal("verification code digest must be bound to owner")
+	}
+}
+
+func TestCodesRateLimitsCreationsAndValidationFailuresAcrossGenerations(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	st := memory.New()
+	limits := core.DefaultLimits()
+	limits.MaxCodeCreationsPerOwnerPerHour = 10
+	limits.MaxValidationFailuresPerOwnerPerHour = 2
+	codes := core.NewCodes(st, limits, func() time.Time { return now })
+
+	first, err := codes.Create(context.Background(), "alpha", "same-owner", `[0-9]{6}`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongFirst := "000000"
+	if wrongFirst == first.Code {
+		wrongFirst = "000001"
+	}
+	if _, valid, err := codes.Validate(context.Background(), "alpha", "same-owner", wrongFirst); err != nil || valid {
+		t.Fatalf("first failed validation = %v, %v", valid, err)
+	}
+	second, err := codes.Create(context.Background(), "alpha", "same-owner", `[0-9]{6}`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongSecond := "000000"
+	for wrongSecond == second.Code {
+		wrongSecond += "0"
+	}
+	if _, valid, err := codes.Validate(context.Background(), "alpha", "same-owner", wrongSecond); err != nil || valid {
+		t.Fatalf("second failed validation = %v, %v", valid, err)
+	}
+	if _, _, err := codes.Validate(context.Background(), "alpha", "same-owner", wrongSecond); err == nil {
+		t.Fatal("third failed validation should be rate limited across code generations")
+	} else {
+		var rateErr *core.RateLimitedError
+		if !errors.As(err, &rateErr) {
+			t.Fatalf("third validation error = %v, want RateLimitedError", err)
+		}
+	}
+
+	// A successful validation reserves a slot before checking, then releases
+	// it so only failures consume the hourly failure budget.
+	validLimits := core.DefaultLimits()
+	validLimits.MaxValidationFailuresPerOwnerPerHour = 1
+	validCodes := core.NewCodes(memory.New(), validLimits, func() time.Time { return now })
+	validCode, err := validCodes.Create(context.Background(), "alpha", "valid-owner", `[0-9]{6}`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, valid, err := validCodes.Validate(context.Background(), "alpha", "valid-owner", validCode.Code); err != nil || !valid {
+		t.Fatalf("valid code attempt = %v, %v", valid, err)
+	}
+	newCode, err := validCodes.Create(context.Background(), "alpha", "valid-owner", `[0-9]{6}`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongAfterSuccess := "000000"
+	for wrongAfterSuccess == newCode.Code {
+		wrongAfterSuccess += "0"
+	}
+	if _, valid, err := validCodes.Validate(context.Background(), "alpha", "valid-owner", wrongAfterSuccess); err != nil || valid {
+		t.Fatalf("first failure after successful validation = %v, %v", valid, err)
+	}
+	if _, _, err := validCodes.Validate(context.Background(), "alpha", "valid-owner", wrongAfterSuccess); err == nil {
+		t.Fatal("second attempt after one failure should be rate limited")
+	}
+
+	createLimits := core.DefaultLimits()
+	createLimits.MaxCodeCreationsPerOwnerPerHour = 1
+	createCodes := core.NewCodes(memory.New(), createLimits, func() time.Time { return now })
+	if _, err := createCodes.Create(context.Background(), "alpha", "create-owner", `[0-9]{6}`, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := createCodes.Create(context.Background(), "alpha", "create-owner", `[0-9]{6}`, nil); err == nil {
+		t.Fatal("second creation should be rate limited")
+	} else {
+		var rateErr *core.RateLimitedError
+		if !errors.As(err, &rateErr) {
+			t.Fatalf("second creation error = %v, want RateLimitedError", err)
+		}
+	}
+}
+
 func TestMaskPhoneAndValidateE164(t *testing.T) {
 	if _, err := core.ValidateE164Phone("+5574999999999"); err != nil {
 		t.Fatalf("valid E.164 failed: %v", err)

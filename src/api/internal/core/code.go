@@ -112,27 +112,31 @@ var (
 
 // Limits holds all configurable validation and payload limits.
 type Limits struct {
-	MaxOwnerLength             int
-	MaxAttempts                int
-	DefaultExpirationSeconds   int
-	MaxExpirationSeconds       int
-	MaxBodyBytes               int64
-	SendCooldownSeconds        int
-	SendMaxPerRecipientPerHour int
-	EvolutionMaxPerMinute      int
+	MaxOwnerLength                       int
+	MaxAttempts                          int
+	DefaultExpirationSeconds             int
+	MaxExpirationSeconds                 int
+	MaxBodyBytes                         int64
+	SendCooldownSeconds                  int
+	SendMaxPerRecipientPerHour           int
+	MaxCodeCreationsPerOwnerPerHour      int
+	MaxValidationFailuresPerOwnerPerHour int
+	EvolutionMaxPerMinute                int
 }
 
 // DefaultLimits returns the default operational limits.
 func DefaultLimits() Limits {
 	return Limits{
-		MaxOwnerLength:             4096,
-		MaxAttempts:                5,
-		DefaultExpirationSeconds:   300,
-		MaxExpirationSeconds:       24 * 3600, // Verification codes must not live longer than 24 hours
-		MaxBodyBytes:               1 << 20,   // 1048576 (1 MiB)
-		SendCooldownSeconds:        60,
-		SendMaxPerRecipientPerHour: 5,
-		EvolutionMaxPerMinute:      30,
+		MaxOwnerLength:                       4096,
+		MaxAttempts:                          5,
+		DefaultExpirationSeconds:             300,
+		MaxExpirationSeconds:                 24 * 3600, // Verification codes must not live longer than 24 hours
+		MaxBodyBytes:                         1 << 20,   // 1048576 (1 MiB)
+		SendCooldownSeconds:                  60,
+		SendMaxPerRecipientPerHour:           5,
+		MaxCodeCreationsPerOwnerPerHour:      10,
+		MaxValidationFailuresPerOwnerPerHour: 10,
+		EvolutionMaxPerMinute:                30,
 	}
 }
 
@@ -140,7 +144,7 @@ func DefaultLimits() Limits {
 type Code struct {
 	Service    string    `bson:"service" json:"service"`
 	Owner      string    `bson:"owner" json:"owner"`
-	Code       string    `bson:"code" json:"code"`
+	Code       string    `bson:"code_hash" json:"code"`
 	ExpiresAt  time.Time `bson:"expires_at" json:"expires_at"`
 	Attempts   int       `bson:"attempts" json:"attempts"`
 	Generation string    `bson:"generation" json:"-"`
@@ -392,12 +396,29 @@ func MaskPhone(e164 string) string {
 	return "+" + digits[:2] + strings.Repeat("*", len(digits)-4) + digits[len(digits)-2:]
 }
 
+// hashScopedValues returns a keyed digest over NUL-separated values. Callers
+// must ensure the individual values cannot contain NUL bytes.
+func hashScopedValues(values ...string) string {
+	mac := hmac.New(sha256.New, []byte(os.Getenv("HEDWIG_HASH_KEY")))
+	for i, value := range values {
+		if i > 0 {
+			_, _ = mac.Write([]byte{0})
+		}
+		_, _ = mac.Write([]byte(value))
+	}
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
 // HashRecipient returns an HMAC-SHA256 digest. HEDWIG_HASH_KEY must be a
 // random, installation-specific secret of at least 32 bytes.
 func HashRecipient(service, recipient string) string {
-	mac := hmac.New(sha256.New, []byte(os.Getenv("HEDWIG_HASH_KEY")))
-	_, _ = mac.Write([]byte(service + "\x00" + recipient))
-	return hex.EncodeToString(mac.Sum(nil))
+	return hashScopedValues(service, recipient)
+}
+
+// HashVerificationCode returns an HMAC-SHA256 digest bound to the service and
+// owner, so a database read cannot reveal active verification codes.
+func HashVerificationCode(service, owner, code string) string {
+	return hashScopedValues(service, owner, code)
 }
 
 // StatusRank returns the progression rank for forward-only status updates.

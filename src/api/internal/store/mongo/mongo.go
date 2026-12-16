@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"strings"
 	"time"
 
@@ -24,6 +26,9 @@ type Store struct {
 
 // New initializes MongoDB collections, runs the legacy migration, and ensures indexes.
 func New(ctx context.Context, db *mongo.Database) (*Store, error) {
+	if len([]byte(strings.TrimSpace(os.Getenv("HEDWIG_HASH_KEY")))) < 32 {
+		return nil, errors.New("HEDWIG_HASH_KEY must be set to at least 32 bytes")
+	}
 	if err := db.Client().Ping(ctx, nil); err != nil {
 		return nil, err
 	}
@@ -43,6 +48,9 @@ func New(ctx context.Context, db *mongo.Database) (*Store, error) {
 		}}},
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := migratePlaintextCodes(ctx, codes); err != nil {
 		return nil, err
 	}
 
@@ -74,6 +82,9 @@ func New(ctx context.Context, db *mongo.Database) (*Store, error) {
 		{Keys: bson.D{{Key: "expires_at", Value: 1}}, Options: options.Index().SetExpireAfterSeconds(0)},
 		{Keys: bson.D{{Key: "provider_message_id", Value: 1}}, Options: options.Index().SetUnique(true).SetSparse(true).SetName("delivery_provider_msg_id_unique")},
 		{Keys: bson.D{{Key: "service", Value: 1}, {Key: "_id", Value: 1}}, Options: options.Index().SetName("delivery_service_id")},
+		{Keys: bson.D{{Key: "service", Value: 1}, {Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}, Options: options.Index().SetName("delivery_service_created_id")},
+		{Keys: bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}, Options: options.Index().SetName("delivery_created_id")},
+		{Keys: bson.D{{Key: "status", Value: 1}, {Key: "updated_at", Value: -1}}, Options: options.Index().SetName("delivery_status_updated")},
 	})
 	if err != nil {
 		return nil, err
@@ -85,6 +96,48 @@ func New(ctx context.Context, db *mongo.Database) (*Store, error) {
 		limits:     limits,
 		deliveries: deliveries,
 	}, nil
+}
+
+// migratePlaintextCodes re-hashes codes written by older versions before the
+// service starts accepting traffic. Existing codes remain usable, but the
+// plaintext field is removed from every migrated document.
+func migratePlaintextCodes(ctx context.Context, codes *mongo.Collection) error {
+	cur, err := codes.Find(ctx, bson.D{
+		{Key: "code_hash", Value: bson.D{{Key: "$exists", Value: false}}},
+		{Key: "code", Value: bson.D{{Key: "$type", Value: "string"}}},
+	})
+	if err != nil {
+		return err
+	}
+	defer cur.Close(ctx)
+
+	for cur.Next(ctx) {
+		var legacy struct {
+			ID      any    `bson:"_id"`
+			Service string `bson:"service"`
+			Owner   string `bson:"owner"`
+			Code    string `bson:"code"`
+		}
+		if err := cur.Decode(&legacy); err != nil {
+			return err
+		}
+		hash := core.HashVerificationCode(legacy.Service, legacy.Owner, legacy.Code)
+		_, err := codes.UpdateOne(ctx,
+			bson.D{
+				{Key: "_id", Value: legacy.ID},
+				{Key: "code_hash", Value: bson.D{{Key: "$exists", Value: false}}},
+				{Key: "code", Value: legacy.Code},
+			},
+			bson.D{
+				{Key: "$set", Value: bson.D{{Key: "code_hash", Value: hash}}},
+				{Key: "$unset", Value: bson.D{{Key: "code", Value: ""}}},
+			},
+		)
+		if err != nil {
+			return err
+		}
+	}
+	return cur.Err()
 }
 
 func (s *Store) Ping(ctx context.Context) error {
@@ -127,7 +180,7 @@ func (s *Store) ListServices(ctx context.Context) ([]core.Service, error) {
 }
 
 func (s *Store) RotateServiceKey(ctx context.Context, name, keyHash string, now time.Time) (bool, error) {
-	res, err := s.services.UpdateOne(ctx, bson.D{{Key: "_id", Value: name}}, bson.D{{Key: "$set", Value: bson.D{{Key: "key_hash", Value: keyHash}, {Key: "active", Value: true}, {Key: "updated_at", Value: now}}}})
+	res, err := s.services.UpdateOne(ctx, bson.D{{Key: "_id", Value: name}, {Key: "active", Value: true}}, bson.D{{Key: "$set", Value: bson.D{{Key: "key_hash", Value: keyHash}, {Key: "updated_at", Value: now}}}})
 	if err != nil {
 		return false, err
 	}
@@ -149,13 +202,22 @@ func (s *Store) Put(ctx context.Context, item core.Code) error {
 
 func (s *Store) PutWithGeneration(ctx context.Context, item core.Code) (string, error) {
 	item.Generation = bson.NewObjectID().Hex()
+	item.Code = core.HashVerificationCode(item.Service, item.Owner, item.Code)
 	item.Attempts = 0
 	item.Consumed = false
-	_, err := s.codes.ReplaceOne(ctx,
-		bson.D{{Key: "service", Value: item.Service}, {Key: "owner", Value: item.Owner}},
-		item,
-		options.Replace().SetUpsert(true),
-	)
+	filter := bson.D{{Key: "service", Value: item.Service}, {Key: "owner", Value: item.Owner}}
+	_, err := s.codes.ReplaceOne(ctx, filter, item, options.Replace().SetUpsert(true))
+	if mongo.IsDuplicateKeyError(err) {
+		// Another request may have inserted the unique service/owner record
+		// after this request observed it as missing. Retry as an update first.
+		var retryErr error
+		var result *mongo.UpdateResult
+		result, retryErr = s.codes.ReplaceOne(ctx, filter, item)
+		if retryErr == nil && result.MatchedCount == 0 {
+			_, retryErr = s.codes.ReplaceOne(ctx, filter, item, options.Replace().SetUpsert(true))
+		}
+		err = retryErr
+	}
 	if err != nil {
 		return "", err
 	}
@@ -163,6 +225,7 @@ func (s *Store) PutWithGeneration(ctx context.Context, item core.Code) (string, 
 }
 
 func (s *Store) Validate(ctx context.Context, service, owner, code string, now time.Time, maxAttempts int) (bool, error) {
+	codeHash := core.HashVerificationCode(service, owner, code)
 	filter := bson.D{
 		{Key: "service", Value: service},
 		{Key: "owner", Value: owner},
@@ -174,9 +237,9 @@ func (s *Store) Validate(ctx context.Context, service, owner, code string, now t
 		}},
 	}
 	update := mongo.Pipeline{{{Key: "$set", Value: bson.D{
-		{Key: "consumed", Value: bson.D{{Key: "$eq", Value: bson.A{"$code", code}}}},
+		{Key: "consumed", Value: bson.D{{Key: "$eq", Value: bson.A{"$code_hash", codeHash}}}},
 		{Key: "attempts", Value: bson.D{{Key: "$cond", Value: bson.A{
-			bson.D{{Key: "$eq", Value: bson.A{"$code", code}}},
+			bson.D{{Key: "$eq", Value: bson.A{"$code_hash", codeHash}}},
 			bson.D{{Key: "$ifNull", Value: bson.A{"$attempts", 0}}},
 			bson.D{{Key: "$add", Value: bson.A{bson.D{{Key: "$ifNull", Value: bson.A{"$attempts", 0}}}, 1}}},
 		}}}},
@@ -197,6 +260,10 @@ func (s *Store) Validate(ctx context.Context, service, owner, code string, now t
 			{Key: "generation", Value: updated.Generation},
 		})
 		if err != nil {
+			if valid {
+				slog.Error("validated code cleanup failed; consumed record will expire by TTL", "service", service, "owner", owner, "generation", updated.Generation, "error", err)
+				return true, nil
+			}
 			return false, err
 		}
 	}
@@ -224,6 +291,7 @@ func (s *Store) DeleteGeneration(ctx context.Context, service, owner, generation
 }
 
 func (s *Store) AcquireSendSlot(ctx context.Context, key string, now time.Time, cooldown time.Duration) (bool, time.Duration, error) {
+	key = "cooldown:" + key
 	for attempt := 0; attempt < 2; attempt++ {
 		filter := bson.D{
 			{Key: "_id", Value: key},
@@ -261,20 +329,25 @@ func (s *Store) AcquireSendSlot(ctx context.Context, key string, now time.Time, 
 }
 
 func (s *Store) ReleaseSendSlot(ctx context.Context, key string, _ time.Time) error {
-	_, err := s.limits.DeleteOne(ctx, bson.D{{Key: "_id", Value: key}})
+	_, err := s.limits.DeleteOne(ctx, bson.D{{Key: "_id", Value: "cooldown:" + key}})
 	return err
 }
 
 func (s *Store) AllowRecipient(ctx context.Context, key string, now time.Time, window time.Duration, max int) (bool, error) {
+	if window <= 0 {
+		window = time.Hour
+	}
+	bucketStart := now.Truncate(window)
+	bucketKey := fmt.Sprintf("rcpt:%s:%d", key, bucketStart.Unix())
 	var doc struct {
 		Count int `bson:"count"`
 	}
 	err := s.limits.FindOneAndUpdate(
 		ctx,
-		bson.D{{Key: "_id", Value: key}},
+		bson.D{{Key: "_id", Value: bucketKey}},
 		bson.D{
 			{Key: "$inc", Value: bson.D{{Key: "count", Value: 1}}},
-			{Key: "$setOnInsert", Value: bson.D{{Key: "expires_at", Value: now.Add(window + 2*time.Hour)}}},
+			{Key: "$setOnInsert", Value: bson.D{{Key: "expires_at", Value: bucketStart.Add(window + time.Hour)}}},
 		},
 		options.FindOneAndUpdate().SetUpsert(true).SetReturnDocument(options.After),
 	).Decode(&doc)
@@ -284,12 +357,15 @@ func (s *Store) AllowRecipient(ctx context.Context, key string, now time.Time, w
 	return doc.Count <= max, nil
 }
 
+// AllowFixedWindow uses UTC-aligned fixed windows. This permits a brief burst
+// of up to 2*max requests around a window boundary; that trade-off is acceptable
+// for OTP validation and keeps the counter atomic and inexpensive.
 func (s *Store) AllowFixedWindow(ctx context.Context, key string, now time.Time, window time.Duration, max int) (bool, time.Duration, error) {
 	if window <= 0 {
 		window = time.Minute
 	}
 	bucketStart := now.Truncate(window)
-	bucketKey := fmt.Sprintf("%s:%d", key, bucketStart.Unix())
+	bucketKey := fmt.Sprintf("fixed:%s:%d", key, bucketStart.Unix())
 	var doc struct {
 		Count int `bson:"count"`
 	}
@@ -315,20 +391,40 @@ func (s *Store) AllowFixedWindow(ctx context.Context, key string, now time.Time,
 	return false, retryAfter, nil
 }
 
+// ReleaseFixedWindow releases a previously reserved fixed-window unit. This
+// is used when a validation attempt succeeds and should not count as a failure.
+func (s *Store) ReleaseFixedWindow(ctx context.Context, key string, now time.Time, window time.Duration) error {
+	if window <= 0 {
+		window = time.Minute
+	}
+	bucketKey := fmt.Sprintf("fixed:%s:%d", key, now.Truncate(window).Unix())
+	_, err := s.limits.UpdateOne(ctx,
+		bson.D{{Key: "_id", Value: bucketKey}, {Key: "count", Value: bson.D{{Key: "$gt", Value: 0}}}},
+		bson.D{{Key: "$inc", Value: bson.D{{Key: "count", Value: -1}}}},
+	)
+	if err != nil {
+		return err
+	}
+	_, err = s.limits.DeleteOne(ctx, bson.D{{Key: "_id", Value: bucketKey}, {Key: "count", Value: bson.D{{Key: "$lte", Value: 0}}}})
+	return err
+}
+
 func (s *Store) CreateDelivery(ctx context.Context, d core.Delivery) error {
 	_, err := s.deliveries.InsertOne(ctx, d)
 	return err
 }
 
 func (s *Store) MarkDeliveryAccepted(ctx context.Context, id, providerMsgID string, now time.Time) error {
-	set := bson.D{
-		{Key: "status", Value: core.StatusAccepted},
-		{Key: "updated_at", Value: now},
-	}
+	set := bson.D{{Key: "updated_at", Value: now}}
 	if providerMsgID != "" {
 		set = append(set, bson.E{Key: "provider_message_id", Value: providerMsgID})
 	}
-	res, err := s.deliveries.UpdateOne(ctx, bson.D{{Key: "_id", Value: id}}, bson.D{{Key: "$set", Value: set}})
+	set = append(set, bson.E{Key: "status", Value: bson.D{{Key: "$cond", Value: bson.A{
+		bson.D{{Key: "$eq", Value: bson.A{"$status", core.StatusPending}}},
+		core.StatusAccepted,
+		"$status",
+	}}}})
+	res, err := s.deliveries.UpdateOne(ctx, bson.D{{Key: "_id", Value: id}}, mongo.Pipeline{{{Key: "$set", Value: set}}})
 	if err != nil {
 		return err
 	}

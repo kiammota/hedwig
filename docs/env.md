@@ -14,6 +14,7 @@ This page lists the environment variables used by the Hedwig API and the bundled
 | `HEDWIG_TEMPLATES_DIR` | No | `<UserConfigDir>/hedwig/templates` (Docker: `/etc/hedwig/templates`) | Directory containing one YAML template file per service. |
 | `HEDWIG_CONSOLE_DIR` | No | `../console` in source development; `/app/console` in Docker | Directory containing the Console `index.html` and static assets. The Docker image sets this path automatically. |
 | `HEDWIG_DEFAULT_LOCALE` | No | `en` | Fallback locale for WhatsApp delivery when the request and service template do not define one. |
+| `HEDWIG_HASH_KEY` | Yes | — | Random installation-specific secret (at least 32 bytes) used for HMAC-SHA256 recipient and verification-code digests. Generate with `openssl rand -hex 32`; keep it stable across restarts and backups. Changing it invalidates active verification codes and resets recipient-rate-limit identities. |
 
 ## MongoDB in Docker Compose
 

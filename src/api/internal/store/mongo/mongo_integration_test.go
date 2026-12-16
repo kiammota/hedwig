@@ -2,7 +2,9 @@ package mongo
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ import (
 // This test exercises the real MongoDB driver and indexes. CI supplies a MongoDB service;
 // local runs can opt in with HEDWIG_TEST_MONGODB_URI.
 func TestMongoStoreIntegration(t *testing.T) {
+	t.Setenv("HEDWIG_HASH_KEY", strings.Repeat("integration-secret-", 3))
 	uri := os.Getenv("HEDWIG_TEST_MONGODB_URI")
 
 	if uri == "" {
@@ -46,6 +49,16 @@ func TestMongoStoreIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var migrated bson.M
+	if err := db.Collection("codes").FindOne(ctx, bson.D{{Key: "service", Value: "legacy"}, {Key: "owner", Value: "old-owner"}}).Decode(&migrated); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := migrated["code"]; exists {
+		t.Fatal("legacy plaintext code field was not removed")
+	}
+	if got, ok := migrated["code_hash"].(string); !ok || got != core.HashVerificationCode("legacy", "old-owner", "123456") {
+		t.Fatalf("migrated code_hash = %v, want keyed digest", migrated["code_hash"])
+	}
 	valid, err := store.Validate(ctx, "legacy", "old-owner", "123456", time.Now().UTC(), 5)
 	if err != nil || !valid {
 		t.Fatalf("legacy migrated validation = %v, %v", valid, err)
@@ -56,6 +69,16 @@ func TestMongoStoreIntegration(t *testing.T) {
 	indexExpiry := time.Now().UTC().Add(time.Minute)
 	if err := store.Put(ctx, core.Code{Service: "integration", Owner: "unique-owner", Code: "111111", ExpiresAt: indexExpiry}); err != nil {
 		t.Fatal(err)
+	}
+	var persisted bson.M
+	if err := store.codes.FindOne(ctx, bson.D{{Key: "service", Value: "integration"}, {Key: "owner", Value: "unique-owner"}}).Decode(&persisted); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := persisted["code"]; exists {
+		t.Fatal("verification code was persisted in plaintext")
+	}
+	if got, ok := persisted["code_hash"].(string); !ok || got != core.HashVerificationCode("integration", "unique-owner", "111111") {
+		t.Fatalf("persisted code_hash = %v, want keyed digest", persisted["code_hash"])
 	}
 	_, duplicateErr := store.codes.InsertOne(ctx, bson.D{
 		{Key: "service", Value: "integration"}, {Key: "owner", Value: "unique-owner"},
@@ -73,6 +96,19 @@ func TestMongoStoreIntegration(t *testing.T) {
 	name, ok, err := store.AuthenticateService(ctx, keyHash)
 	if err != nil || !ok || name != "integration" {
 		t.Fatalf("authenticate = %q %v %v", name, ok, err)
+	}
+	if revoked, revokeErr := store.RevokeService(ctx, "integration", now); revokeErr != nil || !revoked {
+		t.Fatalf("revoke service = %v, %v", revoked, revokeErr)
+	}
+	if rotated, rotateErr := store.RotateServiceKey(ctx, "integration", core.HashServiceKey("rotated-key"), now); rotateErr != nil || rotated {
+		t.Fatalf("revoked service key rotation = %v, %v; must not reactivate", rotated, rotateErr)
+	}
+	if _, active, authErr := store.AuthenticateService(ctx, keyHash); authErr != nil || active {
+		t.Fatalf("revoked service still authenticates = %v, %v", active, authErr)
+	}
+	// Restore active state explicitly for the remaining service-scoped tests.
+	if _, err := store.services.UpdateOne(ctx, bson.D{{Key: "_id", Value: "integration"}}, bson.D{{Key: "$set", Value: bson.D{{Key: "active", Value: true}}}}); err != nil {
+		t.Fatal(err)
 	}
 
 	for _, service := range []string{"integration", "other"} {
@@ -142,6 +178,38 @@ func TestMongoStoreIntegration(t *testing.T) {
 
 	if found, err := store.Delete(ctx, "integration", "missing"); err != nil || found {
 		t.Fatalf("delete missing = %v, %v", found, err)
+	}
+
+	// Concurrent upserts for a new service/owner pair must converge without
+	// leaking duplicate-key errors to callers.
+	const concurrentWriters = 12
+	var putWG sync.WaitGroup
+	putErrors := make(chan error, concurrentWriters)
+	for i := 0; i < concurrentWriters; i++ {
+		putWG.Add(1)
+		go func(i int) {
+			defer putWG.Done()
+			code := fmt.Sprintf("%06d", i)
+			_, putErr := store.PutWithGeneration(ctx, core.Code{
+				Service: "integration", Owner: "concurrent-upsert-owner", Code: code,
+				ExpiresAt: time.Now().UTC().Add(time.Minute),
+			})
+			if putErr != nil {
+				putErrors <- putErr
+			}
+		}(i)
+	}
+	putWG.Wait()
+	close(putErrors)
+	for putErr := range putErrors {
+		t.Fatalf("concurrent PutWithGeneration: %v", putErr)
+	}
+	var concurrentCode bson.M
+	if err := store.codes.FindOne(ctx, bson.D{{Key: "service", Value: "integration"}, {Key: "owner", Value: "concurrent-upsert-owner"}}).Decode(&concurrentCode); err != nil {
+		t.Fatalf("concurrent upsert did not persist a code: %v", err)
+	}
+	if _, exists := concurrentCode["code"]; exists {
+		t.Fatal("concurrent upsert persisted a plaintext code")
 	}
 
 	// DeleteGeneration deletes only a matching generation.
@@ -214,18 +282,37 @@ func TestMongoStoreIntegration(t *testing.T) {
 	}
 
 	for i := 0; i < 2; i++ {
-		allowed, rcErr := store.AllowRecipient(ctx, "rc:integration:hash1:100", slotNow, time.Hour, 2)
+		allowed, rcErr := store.AllowRecipient(ctx, "integration:hash1", slotNow, time.Hour, 2)
 		if rcErr != nil || !allowed {
 			t.Fatalf("AllowRecipient %d = %v, %v", i+1, allowed, rcErr)
 		}
 	}
-	allowed, err := store.AllowRecipient(ctx, "rc:integration:hash1:100", slotNow, time.Hour, 2)
+	allowed, err = store.AllowRecipient(ctx, "integration:hash1", slotNow, time.Hour, 2)
 	if err != nil || allowed {
 		t.Fatalf("AllowRecipient 3rd = %v, %v, want false", allowed, err)
 	}
-	allowed, err = store.AllowRecipient(ctx, "rc:integration:hash1:101", slotNow.Add(time.Hour), time.Hour, 2)
+	allowed, err = store.AllowRecipient(ctx, "integration:hash1", slotNow.Add(time.Hour), time.Hour, 2)
 	if err != nil || !allowed {
 		t.Fatalf("AllowRecipient next bucket = %v, %v, want true", allowed, err)
+	}
+	// Cooldown and recipient limits share a collection but never share a key prefix.
+	if acquired, _, slotErr := store.AcquireSendSlot(ctx, "same-key", slotNow, time.Minute); slotErr != nil || !acquired {
+		t.Fatalf("shared-key cooldown = %v, %v", acquired, slotErr)
+	}
+	if allowed, rcErr := store.AllowRecipient(ctx, "same-key", slotNow, time.Hour, 1); rcErr != nil || !allowed {
+		t.Fatalf("shared-key recipient limit = %v, %v", allowed, rcErr)
+	}
+	// A successful validation reservation can be released without consuming the quota.
+	allowed, _, err = store.AllowFixedWindow(ctx, "verify:integration:reservation", slotNow, time.Hour, 1)
+	if err != nil || !allowed {
+		t.Fatalf("fixed window reservation = %v, %v", allowed, err)
+	}
+	if err := store.ReleaseFixedWindow(ctx, "verify:integration:reservation", slotNow, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	allowed, _, err = store.AllowFixedWindow(ctx, "verify:integration:reservation", slotNow, time.Hour, 1)
+	if err != nil || !allowed {
+		t.Fatalf("fixed window after release = %v, %v", allowed, err)
 	}
 
 	// Delivery lifecycle & atomic forward-only status updates.
@@ -262,6 +349,13 @@ func TestMongoStoreIntegration(t *testing.T) {
 	// Out-of-order: delivered -> sent must be rejected atomically.
 	if _, updated, err := store.UpdateDeliveryStatusByProviderID(ctx, "wamid.test1", core.StatusDelivered, nil, now.Add(2*time.Second)); err != nil || !updated {
 		t.Fatalf("update delivered = %v, %v", updated, err)
+	}
+	if err := store.MarkDeliveryAccepted(ctx, dlID, "wamid.test1", now.Add(2500*time.Millisecond)); err != nil {
+		t.Fatalf("repeated acceptance update = %v", err)
+	}
+	gotDeliv, found, err = store.GetDelivery(ctx, "integration", dlID)
+	if err != nil || !found || gotDeliv.Status != core.StatusDelivered {
+		t.Fatalf("acceptance regressed delivered status = %+v, %v, %v", gotDeliv, found, err)
 	}
 	if _, updated, err := store.UpdateDeliveryStatusByProviderID(ctx, "wamid.test1", core.StatusSent, nil, now.Add(3*time.Second)); err != nil || updated {
 		t.Fatalf("backward update sent after delivered = %v, %v", updated, err)

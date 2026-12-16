@@ -137,6 +137,21 @@ func TestServiceCannotBeChosenInRequestBody(t *testing.T) {
 	}
 }
 
+func TestCodeCreationRateLimitReturns429(t *testing.T) {
+	store := newTestMemStore()
+	limits := testLimits()
+	limits.MaxCodeCreationsPerOwnerPerHour = 1
+	h := gateway.NewServer(store, limits, testAdminToken)
+
+	if status, _, _ := serviceRequest(t, h, "POST", "/hedwig", `{"owner":"limited-owner","regex":"[0-9]{8}"}`); status != http.StatusCreated {
+		t.Fatalf("first creation = %d, want 201", status)
+	}
+	status, body, headers := doRequest(t, h, "POST", "/hedwig", `{"owner":"limited-owner","regex":"[0-9]{8}"}`, testAlphaKey)
+	if status != http.StatusTooManyRequests || body["error"] == nil || headers.Get("Retry-After") == "" {
+		t.Fatalf("second creation = %d %v Retry-After=%q, want 429", status, body, headers.Get("Retry-After"))
+	}
+}
+
 func TestCreateValidateAndSingleUse(t *testing.T) {
 	h := gateway.NewServer(newTestMemStore(), testLimits(), testAdminToken)
 	status, created := serviceRequest(t, h, "POST", "/hedwig", `{"owner":"ana","regex":"[0-9]{8}"}`)

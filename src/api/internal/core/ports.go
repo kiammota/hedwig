@@ -29,7 +29,10 @@ type RateLimiter interface {
 	AcquireSendSlot(ctx context.Context, key string, now time.Time, cooldown time.Duration) (bool, time.Duration, error)
 	ReleaseSendSlot(ctx context.Context, key string, now time.Time) error
 	AllowRecipient(ctx context.Context, key string, now time.Time, window time.Duration, max int) (bool, error)
+	// AllowFixedWindow uses fixed UTC-aligned windows. A caller can use up to
+	// max requests on each side of a boundary (a brief 2x burst).
 	AllowFixedWindow(ctx context.Context, key string, now time.Time, window time.Duration, max int) (bool, time.Duration, error)
+	ReleaseFixedWindow(ctx context.Context, key string, now time.Time, window time.Duration) error
 }
 
 // DeliveryFilter filters and paginates deliveries for administrative inspection.

@@ -115,10 +115,10 @@ func (m *Store) RotateServiceKey(_ context.Context, name, keyHash string, now ti
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	item, ok := m.services[name]
-	if !ok {
+	if !ok || !item.Active {
 		return false, nil
 	}
-	item.KeyHash, item.Active, item.UpdatedAt = keyHash, true, now
+	item.KeyHash, item.UpdatedAt = keyHash, now
 	m.services[name] = item
 	return true, nil
 }
@@ -195,6 +195,7 @@ func (m *Store) DeleteGeneration(_ context.Context, service, owner, generation s
 func (m *Store) AcquireSendSlot(_ context.Context, key string, now time.Time, cooldown time.Duration) (bool, time.Duration, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	key = "cooldown:" + key
 	if avail, exists := m.slots[key]; exists && avail.After(now) {
 		return false, avail.Sub(now), nil
 	}
@@ -205,15 +206,19 @@ func (m *Store) AcquireSendSlot(_ context.Context, key string, now time.Time, co
 func (m *Store) ReleaseSendSlot(_ context.Context, key string, _ time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.slots, key)
+	delete(m.slots, "cooldown:"+key)
 	return nil
 }
 
-func (m *Store) AllowRecipient(_ context.Context, key string, _ time.Time, _ time.Duration, max int) (bool, error) {
+func (m *Store) AllowRecipient(_ context.Context, key string, now time.Time, window time.Duration, max int) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.recipients[key]++
-	return m.recipients[key] <= max, nil
+	if window <= 0 {
+		window = time.Hour
+	}
+	bucketKey := fmt.Sprintf("rcpt:%s:%d", key, now.Truncate(window).Unix())
+	m.recipients[bucketKey]++
+	return m.recipients[bucketKey] <= max, nil
 }
 
 func (m *Store) AllowFixedWindow(_ context.Context, key string, now time.Time, window time.Duration, max int) (bool, time.Duration, error) {
@@ -223,7 +228,7 @@ func (m *Store) AllowFixedWindow(_ context.Context, key string, now time.Time, w
 		window = time.Minute
 	}
 	bucketStart := now.Truncate(window)
-	bucketKey := fmt.Sprintf("%s:%d", key, bucketStart.Unix())
+	bucketKey := fmt.Sprintf("fixed:%s:%d", key, bucketStart.Unix())
 	m.recipients[bucketKey]++
 	if m.recipients[bucketKey] <= max {
 		return true, 0, nil
@@ -233,6 +238,22 @@ func (m *Store) AllowFixedWindow(_ context.Context, key string, now time.Time, w
 		retryAfter = time.Second
 	}
 	return false, retryAfter, nil
+}
+
+// ReleaseFixedWindow releases a previously reserved fixed-window unit.
+func (m *Store) ReleaseFixedWindow(_ context.Context, key string, now time.Time, window time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if window <= 0 {
+		window = time.Minute
+	}
+	bucketKey := fmt.Sprintf("fixed:%s:%d", key, now.Truncate(window).Unix())
+	if count := m.recipients[bucketKey]; count > 1 {
+		m.recipients[bucketKey] = count - 1
+	} else {
+		delete(m.recipients, bucketKey)
+	}
+	return nil
 }
 
 func (m *Store) CreateDelivery(_ context.Context, d core.Delivery) error {
@@ -250,7 +271,9 @@ func (m *Store) MarkDeliveryAccepted(_ context.Context, id, providerMsgID string
 		return core.ErrDeliveryNotFound
 	}
 	d.ProviderMessageID = providerMsgID
-	d.Status = core.StatusAccepted
+	if d.Status == core.StatusPending {
+		d.Status = core.StatusAccepted
+	}
 	d.UpdatedAt = now
 	m.deliveries[id] = d
 	if providerMsgID != "" {

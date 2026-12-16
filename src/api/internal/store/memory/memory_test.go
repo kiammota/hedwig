@@ -93,6 +93,15 @@ func TestMemoryStoreServicesAndRateLimiter(t *testing.T) {
 	if err != nil || !ok || name != "alpha" {
 		t.Fatalf("auth = %q %v %v", name, ok, err)
 	}
+	if revoked, err := st.RevokeService(ctx, "alpha", now); err != nil || !revoked {
+		t.Fatalf("RevokeService = %v %v", revoked, err)
+	}
+	if rotated, err := st.RotateServiceKey(ctx, "alpha", "new-hash", now); err != nil || rotated {
+		t.Fatalf("RotateServiceKey must not reactivate revoked service: %v %v", rotated, err)
+	}
+	if _, active, err := st.AuthenticateService(ctx, "new-hash"); err != nil || active {
+		t.Fatalf("revoked service authenticated new key: %v %v", active, err)
+	}
 
 	// Rate limiter cooldown & release.
 	ok, wait, err := st.AcquireSendSlot(ctx, "k1", now, time.Minute)
@@ -121,6 +130,10 @@ func TestMemoryStoreServicesAndRateLimiter(t *testing.T) {
 	allowed, err := st.AllowRecipient(ctx, "r1", now, time.Hour, 2)
 	if err != nil || allowed {
 		t.Fatalf("AllowRecipient 3 = %v %v, want false", allowed, err)
+	}
+	allowed, err = st.AllowRecipient(ctx, "r1", now.Add(time.Hour), time.Hour, 2)
+	if err != nil || !allowed {
+		t.Fatalf("AllowRecipient new hour bucket = %v %v, want true", allowed, err)
 	}
 }
 
@@ -256,5 +269,17 @@ func TestMemoryStoreAllowFixedWindow(t *testing.T) {
 	allowed, _, err = st.AllowFixedWindow(ctx, "evo:global", now.Add(time.Minute), time.Minute, 2)
 	if err != nil || !allowed {
 		t.Fatalf("next window = (%v, %v), want true", allowed, err)
+	}
+
+	allowed, _, err = st.AllowFixedWindow(ctx, "verify:owner", now, time.Hour, 1)
+	if err != nil || !allowed {
+		t.Fatalf("fixed-window reservation = %v %v", allowed, err)
+	}
+	if err := st.ReleaseFixedWindow(ctx, "verify:owner", now, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	allowed, _, err = st.AllowFixedWindow(ctx, "verify:owner", now, time.Hour, 1)
+	if err != nil || !allowed {
+		t.Fatalf("fixed-window after release = %v %v", allowed, err)
 	}
 }

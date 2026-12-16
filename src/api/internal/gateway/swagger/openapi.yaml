@@ -43,6 +43,7 @@ paths:
               schema: { $ref: '#/components/schemas/CodeCreated' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /hedwig/raw:
@@ -165,6 +166,7 @@ paths:
               schema: { $ref: '#/components/schemas/ValidateCodeResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /hedwig/{owner}:
     delete:

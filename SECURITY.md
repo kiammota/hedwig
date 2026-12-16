@@ -18,8 +18,9 @@ Include the affected version, impact, and reproducible steps. Do not include pro
 - **Service-scoped API keys:** every consumer has a separate random `hw_live_` credential. The full key is returned only on creation or rotation; MongoDB stores only its SHA-256 digest.
 - **Administrative credential:** `HEDWIG_ADMIN_TOKEN` is separate from service keys and is required for `/admin/*` and `/metrics`.
 - **Server-derived service identity:** consumers cannot select `service` in code request bodies. The server maps the presented key to an active service and scopes every code operation by `(service, owner)`.
-- **Revocation and rotation:** revocation immediately disables the current key. Rotation replaces the digest and invalidates the previous key.
-- **Atomic validation:** a successful validation consumes a code once. Failed attempts are updated atomically; cleanup is tied to the code generation so a replacement cannot be deleted by an older validation.
+- **Revocation and rotation:** revocation immediately disables the current key. Rotation replaces the digest for an active service and does not reactivate a revoked service.
+- **Code-at-rest protection:** MongoDB stores an HMAC-SHA256 digest of each verification code, bound to its service and owner. `HEDWIG_HASH_KEY` is required and must remain stable across restarts. Legacy plaintext records are re-hashed during startup migration.
+- **Atomic validation:** a successful validation consumes a code once. Failed attempts are updated atomically; a separate fixed-window counter caps validation failures by service and owner across code generations. Code creation is also rate limited per service and owner. Cleanup is tied to the code generation so a replacement cannot be deleted by an older validation.
 - **Cryptographic generation:** codes and service keys use `crypto/rand`.
 - **MongoDB protection:** The default Compose stack enables authentication and TLS, keeps the MongoDB port private, and gives the API a separate `readWrite` user restricted to the `hedwig` database. The optional no-TLS Compose override is for local development only.
 - **Input validation:** strict JSON decoding rejects unknown fields; configured body, owner, expiration, and RFC 9485 I-Regexp limits are enforced.

@@ -42,9 +42,8 @@ var (
 	ErrUnsafeOutput = fmt.Errorf("%w: expression requires characters outside the safe output alphabet", ErrNoOutput)
 )
 
-// outputAlphabet is printable ASCII excluding whitespace and characters that
-// can trigger HTML or WhatsApp formatting when copied into messages.
-// Every generated code is intersected with this set during NFA construction.
+// outputAlphabet contains only ASCII letters and digits. Every generated
+// code is intersected with this set during NFA construction.
 var outputAlphabet = runeSet{
 	{low: '0', high: '9'},
 	{low: 'A', high: 'Z'},
@@ -362,12 +361,12 @@ func (p *Program) FilteredOutput() bool {
 
 // OutputAlphabetDescription documents the enforced generated-character set.
 func OutputAlphabetDescription() string {
-	return "85 safe printable ASCII characters; excludes whitespace, non-ASCII, and HTML/WhatsApp formatting markers"
+	return "62 ASCII alphanumeric characters (A-Z, a-z, 0-9)"
 }
 
 // Match reports whether value belongs to the compiled generation language.
-// This is the original I-Regexp language intersected with the safe output
-// alphabet and the 1..256-rune output-length range; it is not a raw regex
+// This is the original I-Regexp language intersected with the ASCII
+// alphanumeric output alphabet and the 1..256-rune output-length range; it is not a raw regex
 // match for values containing excluded characters.
 func (p *Program) Match(value string) bool {
 	if p == nil || !utf8.ValidString(value) {
@@ -664,7 +663,7 @@ func decimalGreater(left, right string) bool {
 
 // parseBound consumes the complete RFC decimal integer while saturating values
 // above the output ceiling. The syntax remains valid; generation later
-// intersects its language with the printable-ASCII output alphabet and 1..256 length range.
+// intersects its language with the ASCII alphanumeric output alphabet and 1..256 length range.
 func parseBound(input []rune, index int) (int, int, bool) {
 	start := index
 	value := 0

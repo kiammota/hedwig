@@ -17,17 +17,15 @@ import (
 	"unicode/utf8"
 )
 
-func TestRFC9485GenerationAndMatching(t *testing.T) {
+func TestAlphanumericGenerationAndMatching(t *testing.T) {
 	cases := []struct {
 		name    string
 		pattern string
 		valid   func(string) bool
 	}{
-		{name: "comma literal", pattern: "A,B", valid: func(value string) bool { return value == "A,B" }},
-		{name: "safe RFC single-character escapes", pattern: `\(\)\+\-\.\?\[\\\]\^\{\|\}`, valid: func(value string) bool { return value == "()+-.?[\\]^{|}" }},
 		{name: "numeric", pattern: "[0-9]{6}", valid: func(value string) bool { return len(value) == 6 && allIn(value, "0123456789") }},
-		{name: "alphanumeric", pattern: "[A-Z0-9]{4}-[A-Z0-9]{4}", valid: func(value string) bool {
-			return len(value) == 9 && value[4] == '-' && allIn(value[:4]+value[5:], "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+		{name: "alphanumeric", pattern: "[A-Z0-9]{8}", valid: func(value string) bool {
+			return len(value) == 8 && allIn(value, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
 		}},
 		{name: "groups and alternation", pattern: "(AB|CD)[0-9]{2}", valid: func(value string) bool {
 			return (strings.HasPrefix(value, "AB") || strings.HasPrefix(value, "CD")) && len(value) == 4 && allIn(value[2:], "0123456789")
@@ -67,7 +65,7 @@ func TestRFC9485GenerationAndMatching(t *testing.T) {
 func TestGeneratedValuesMatchIndependentRegexpOracle(t *testing.T) {
 	cases := []string{
 		`[0-9]{6}`,
-		`[A-Z0-9]{4}-[A-Z0-9]{4}`,
+		`[A-Z0-9]{8}`,
 		`(AB|CD)[0-9]{2}`,
 		`A+B?C*`,
 		`[^0-9]{2}`,
@@ -130,14 +128,15 @@ func TestAllRFCUnicodeGeneralCategoryNamesCompile(t *testing.T) {
 	}
 }
 
-func TestRFCNormalCharacterComma(t *testing.T) {
-	program, err := Compile("A,B")
-	if err != nil {
-		t.Fatalf("comma is a valid RFC 9485 NormalChar: %v", err)
+func TestRFCNormalCharacterCommaIsFilteredFromOutput(t *testing.T) {
+	if !isNormalChar(',') {
+		t.Fatal("comma must remain a valid RFC 9485 NormalChar")
 	}
-	value, err := program.GenerateContext(context.Background(), crand.Reader)
-	if err != nil || value != "A,B" || !program.Match("A,B") {
-		t.Fatalf("comma literal generated %q, err=%v", value, err)
+	if _, err := parse("A,B", &workBudget{ctx: context.Background()}); err != nil {
+		t.Fatalf("comma literal is invalid I-Regexp syntax: %v", err)
+	}
+	if _, err := Compile("A,B"); !errors.Is(err, ErrUnsafeOutput) {
+		t.Fatalf("Compile(A,B) = %v, want ErrUnsafeOutput because comma is outside the code alphabet", err)
 	}
 }
 
@@ -152,7 +151,6 @@ func TestUnicodeClassesAndEscapes(t *testing.T) {
 		}},
 		{pattern: `[\p{Lu}0-9]{4}`, valid: func(s string) bool { return utf8.RuneCountInString(s) == 4 }},
 		{pattern: `[^0-9]{2}`, valid: func(s string) bool { return utf8.RuneCountInString(s) == 2 && !strings.ContainsAny(s, "0123456789") }},
-		{pattern: `\-\+\?`, valid: func(s string) bool { return s == "-+?" }},
 	}
 	for _, test := range cases {
 		program, err := Compile(test.pattern)
@@ -172,6 +170,19 @@ func TestUnicodeClassesAndEscapes(t *testing.T) {
 	}
 }
 
+func TestRFC9485EscapedPunctuationParsesButIsNotGenerated(t *testing.T) {
+	pattern := `\(\)\+\-\.\?\[\\\]\^\{\|\}`
+	if _, err := parse(pattern, &workBudget{ctx: context.Background()}); err != nil {
+		t.Fatalf("escaped punctuation is valid I-Regexp syntax: %v", err)
+	}
+	if _, err := Compile(pattern); !errors.Is(err, ErrUnsafeOutput) {
+		t.Fatalf("Compile(%q) = %v, want ErrUnsafeOutput", pattern, err)
+	}
+	if _, err := Compile(`\-\+\?`); !errors.Is(err, ErrUnsafeOutput) {
+		t.Fatalf("Compile(escaped punctuation) = %v, want ErrUnsafeOutput", err)
+	}
+}
+
 func TestUnicodeGeneralCategoryIsFilteredToSafeOutputAlphabet(t *testing.T) {
 	for _, pattern := range []string{`\p{Cn}`, `\p{C}`, `\p{Cf}`, `\p{Zs}`} {
 		if _, err := Compile(pattern); !errors.Is(err, ErrUnsafeOutput) {
@@ -183,7 +194,7 @@ func TestUnicodeGeneralCategoryIsFilteredToSafeOutputAlphabet(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !program.Match("0") || program.Match("A") || program.Match(" ") || program.Match("é") {
-		t.Fatal(`\P{Lu} did not intersect its language with printable ASCII without spaces`)
+		t.Fatal(`\P{Lu} did not intersect its language with ASCII alphanumeric characters`)
 	}
 	program, err = Compile(`\P{Cn}`)
 	if err != nil {
@@ -219,9 +230,14 @@ func TestUnsafeMarkupCharactersCannotBeGenerated(t *testing.T) {
 			t.Errorf("printable range accepted unsafe message character %q", character)
 		}
 	}
-	for _, character := range []rune("!#$%()+,-./0123456789:;=?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^abcdefghijklmnopqrstuvwxyz{|}") {
+	for _, character := range []rune("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") {
 		if !program.Match(string(character)) {
-			t.Errorf("printable range rejected safe ASCII character %q", character)
+			t.Errorf("printable range rejected allowed ASCII alphanumeric %q", character)
+		}
+	}
+	for _, character := range []rune("!#$%()+,-./:;=?@[\\]^_`{|}~") {
+		if program.Match(string(character)) {
+			t.Errorf("printable range accepted disallowed punctuation %q", character)
 		}
 	}
 }
@@ -284,7 +300,7 @@ func TestExactCodeSpaceSizes(t *testing.T) {
 		pattern string
 		want    string
 	}{
-		{pattern: `.{1}`, want: "85"},
+		{pattern: `.{1}`, want: "62"},
 		{pattern: `[0-9]{6}`, want: "1000000"},
 		{pattern: `(a?){300}`, want: "256"},
 	}
@@ -299,17 +315,12 @@ func TestExactCodeSpaceSizes(t *testing.T) {
 	}
 }
 
-func TestCaretAndDollarAreLiteralIRegexpCharacters(t *testing.T) {
-	program, err := Compile("^$")
-	if err != nil {
-		t.Fatal(err)
+func TestCaretAndDollarAreLiteralButOutsideOutputAlphabet(t *testing.T) {
+	if _, err := parse("^$", &workBudget{ctx: context.Background()}); err != nil {
+		t.Fatalf("I-Regexp treats ^ and $ as literals: %v", err)
 	}
-	value, err := program.GenerateContext(context.Background(), crand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if value != "^$" || !program.Match("^$") || program.Match("anything") {
-		t.Fatalf("I-Regexp treats ^ and $ as literals, generated %q", value)
+	if _, err := Compile("^$"); !errors.Is(err, ErrUnsafeOutput) {
+		t.Fatalf("Compile(^$) = %v, want ErrUnsafeOutput", err)
 	}
 }
 
@@ -438,7 +449,7 @@ func TestBoundedUnlimitedQuantifiersNeverTruncate(t *testing.T) {
 }
 
 func TestConcurrentProgramGeneration(t *testing.T) {
-	program, err := Compile(`[A-Z0-9]{4}-[A-Z0-9]{4}`)
+	program, err := Compile(`[A-Z0-9]{8}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -556,7 +567,7 @@ func TestExactCodeSpaceAndEntropy(t *testing.T) {
 		pattern string
 		want    string
 	}{
-		{pattern: `.{1}`, want: "85"},
+		{pattern: `.{1}`, want: "62"},
 		{pattern: `[0-9]{6}`, want: "1000000"},
 	} {
 		program, compileErr := Compile(test.pattern)
@@ -964,7 +975,7 @@ func allIn(value, allowed string) bool {
 func FuzzCompileNeverPanics(f *testing.F) {
 	for _, seed := range []string{
 		`[0-9]{6}`,
-		`[A-Z0-9]{4}-[A-Z0-9]{4}`,
+		`[A-Z0-9]{8}`,
 		`(AB|CD)[0-9]{2}`,
 		`[^]`,
 		`\p{Lu}{2}\p{Nd}{4}`,
@@ -983,7 +994,7 @@ func FuzzCompileNeverPanics(f *testing.F) {
 
 func TestGeneratedOutputAlwaysUsesSafeAlphabet(t *testing.T) {
 	patterns := []string{
-		`[A-Z0-9]{4}-[A-Z0-9]{4}`,
+		`[A-Z0-9]{8}`,
 		`.{12}`,
 		`\P{Lu}{8}`,
 		`\p{L}{4}\p{Nd}{4}`,
@@ -1001,17 +1012,15 @@ func TestGeneratedOutputAlwaysUsesSafeAlphabet(t *testing.T) {
 			if !program.Match(value) {
 				t.Fatalf("generated value %q does not match %q", value, pattern)
 			}
-			for _, character := range value {
-				if character < '!' || character > '~' {
-					t.Fatalf("generated unsafe rune U+%04X for %q", character, pattern)
-				}
+			if !allIn(value, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") {
+				t.Fatalf("generated non-alphanumeric output %q for %q", value, pattern)
 			}
 		}
 	}
 }
 
 func FuzzGeneratedOutputMatchesCompiledProgram(f *testing.F) {
-	for _, seed := range []string{`[0-9]{6}`, `[A-Z0-9]{4}-[A-Z0-9]{4}`, `(A|B){1,4}`, `\p{Nd}{2}`} {
+	for _, seed := range []string{`[0-9]{6}`, `[A-Z0-9]{8}`, `(A|B){1,4}`, `\p{Nd}{2}`} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, pattern string) {
@@ -1029,7 +1038,7 @@ func FuzzGeneratedOutputMatchesCompiledProgram(f *testing.F) {
 		if !program.Match(value) {
 			t.Fatalf("generated value %q does not match expression %q", value, pattern)
 		}
-		if len(value) == 0 || len(value) > MaxOutputRunes || !allIn(value, "!#$%()+,-./0123456789:;=?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^abcdefghijklmnopqrstuvwxyz{|}") {
+		if len(value) == 0 || len(value) > MaxOutputRunes || !allIn(value, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") {
 			t.Fatalf("generated output %q violates output constraints", value)
 		}
 	})

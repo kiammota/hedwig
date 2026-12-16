@@ -11,7 +11,7 @@ Hedwig sends plain-text verification codes through an operator-configured SMTP s
 5. If SMTP delivery fails (`502 Bad Gateway`), Hedwig deletes the stored code (only if its generation still matches) and releases the owner cooldown so the caller can retry.
 6. The end user submits the code to the consuming service, which verifies it via `POST /hedwig/validate`.
 
-The `regex` field is required. For example, `"regex":"[A-Z0-9]{4}-[A-Z0-9]{4}"` generates a nine-character code including the hyphen. Generated codes contain 1–256 printable ASCII characters (U+0021–U+007E, without spaces). The expression is matched as a complete string; it is not a search pattern. See [Code generation](code-generation.md) for the supported syntax and limits.
+The `regex` field is required. For example, `"regex":"[A-Z0-9]{8}"` generates an eight-character ASCII alphanumeric code. Generated codes contain 1–256 ASCII letters or digits. The expression is matched as a complete string; it is not a search pattern. See [Code generation](code-generation.md) for the supported syntax and limits.
 
 ## SMTP provider configuration
 

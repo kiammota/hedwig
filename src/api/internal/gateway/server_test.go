@@ -164,13 +164,13 @@ func TestRawGenerationIsAttributedToService(t *testing.T) {
 
 func TestRawGenerationHonorsAlphanumericIRegexp(t *testing.T) {
 	h := gateway.NewServer(newTestMemStore(), testLimits(), testAdminToken)
-	pattern := `[A-Z0-9]{4}-[A-Z0-9]{4}`
+	pattern := `[A-Z0-9]{8}`
 	status, result := serviceRequest(t, h, http.MethodPost, "/hedwig/raw", `{"regex":"`+pattern+`"}`)
 	if status != http.StatusOK {
 		t.Fatalf("raw generation = %d %v", status, result)
 	}
 	code, ok := result["code"].(string)
-	if !ok || !regexp.MustCompile(`^[A-Z0-9]{4}-[A-Z0-9]{4}$`).MatchString(code) {
+	if !ok || !regexp.MustCompile(`^[A-Z0-9]{8}$`).MatchString(code) {
 		t.Fatalf("generated code %q does not match requested format", code)
 	}
 }

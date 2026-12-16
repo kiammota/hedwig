@@ -691,7 +691,7 @@ components:
         character in the generated value. Maximum input size is 1,024 UTF-8 bytes.
         Generated values contain 1–256 Unicode scalar values. See docs/code-generation.md
         for supported syntax and implementation limits.
-      example: '[A-Z0-9]{4}-[A-Z0-9]{4}'
+      example: '[A-Z0-9]{8}'
       x-maxUtf8Bytes: 1024
     RawCodeRequest:
       type: object

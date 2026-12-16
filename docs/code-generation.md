@@ -6,11 +6,11 @@ Hedwig requires a `regex` field for every code-generation request. The value is 
 
 ```json
 {
-  "regex": "[A-Z0-9]{4}-[A-Z0-9]{4}"
+  "regex": "[A-Z0-9]{8}"
 }
 ```
 
-This can generate values such as `A4Q9-Z7M2`. The expression determines the format and length. There is no separate digit or character-count parameter.
+This can generate values such as `A4Q9Z7M2`. The expression determines the format and length. There is no separate digit or character-count parameter.
 
 The same field is required by:
 
@@ -57,19 +57,19 @@ For example, `\d{6}` is invalid. Use `[0-9]{6}` instead.
 
 ## Safe output alphabet
 
-Every generated code uses this exact 85-character subset of printable ASCII (shown literally):
+Every generated code uses only these 62 ASCII alphanumeric characters:
 
 ```text
-!#$%()+,-./0123456789:;=?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^abcdefghijklmnopqrstuvwxyz{|}
+0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz
 ```
 
-Space, controls, all non-ASCII characters, and the formatting-sensitive characters `&`, `<`, `>`, `"`, `'`, `*`, `_`, `~`, and the backtick are excluded. This prevents HTML-sensitive text from being emitted into e-mail templates and prevents WhatsApp bold, italic, strikethrough, and monospace markers from being formed by generated codes.
+Punctuation, whitespace, control characters, and non-ASCII characters are excluded. This keeps generated codes safe to handle as identifiers and prevents formatting-sensitive characters from being emitted into e-mail templates or WhatsApp messages.
 
 The parser first validates the full I-Regexp expression. During NFA construction, each character set is intersected with the safe output alphabet. This is an explicit generation policy, not a rewrite of the submitted expression: `.` and broad Unicode categories can describe larger sets, but only ASCII alphanumeric members (`A`–`Z`, `a`–`z`, `0`–`9`) can be emitted. An expression whose language has no non-empty string after this intersection is rejected with `ErrUnsafeOutput` when characters were removed by the policy. For example, `HW_[0-9]{4}`, `12 34`, `\n`, `\p{Cn}`, a literal `é`, and a range such as `[à-ú]` cannot produce a code because they require excluded characters. `\p{L}` can produce ASCII letters only; `\p{Nd}` can produce ASCII digits `0`–`9`, but never Arabic-Indic digits.
 
 Character classes are intersected as well. For example, `[A-Z_]{6}` remains valid but generates only uppercase ASCII letters; `_` is removed from the class, and the code-space size is therefore `26^6`, not `27^6`. `Program.FilteredOutput()` reports whether compilation removed any characters from one or more expression character sets, so a service loading a configured pattern can surface a warning. This diagnostic is intentionally conservative: it also returns true for broad constructs such as `.` and Unicode categories, and can return true when a removed alternative does not change the fact that other alternatives remain generatable. A true result means the expression was narrowed, not that it is unusable. Prefer writing the intended safe class explicitly (`[A-Z]{6}`) to avoid surprises. `Program.Match` tests membership in this filtered generation language, not whether an arbitrary value matches the unfiltered I-Regexp expression.
 
-Avoid using `.` or `[!-~]` as a general-purpose code alphabet unless punctuation is intentional. Both include characters such as `\`, `|`, `{`, and `}`, which may need escaping or encoding when inserted into URLs, JSON fragments, shell commands, or other syntactic contexts. Prefer narrowly scoped classes such as `[A-Z0-9]{6}` or `[A-Z0-9-]{4,8}`. The safe output alphabet prevents HTML/WhatsApp formatting markers, but it does not make every generated character suitable for every downstream context.
+`.` and `[!-~]` are accepted as expressions, but their output is filtered to ASCII letters and digits. Prefer an explicit class such as `[A-Z0-9]{6}` so that the requested format is clear.
 
 ## Length rules
 
@@ -106,13 +106,13 @@ The current implementation applies these limits:
 | Negative compilation cache | 64 entries / 3-second TTL |
 | Simultaneous cold compilations | 2 (additional cold misses fail fast with 503) |
 | Go runtime memory target in the Docker image | `GOMEMLIMIT=192MiB` |
-| Generated code alphabet | 85-character safe printable-ASCII subset |
+| Generated code alphabet | 62-character ASCII alphanumeric set |
 | Generated code length | 1–256 characters |
 | WhatsApp generated code length | 1–15 characters |
 
 Invalid syntax, unsupported syntax, impossible non-empty output after alphabet filtering, and expressions over complexity limits are rejected with `400 Bad Request`. When both cold-compilation slots are occupied, a new distinct pattern is rejected with `503 Service Unavailable`; callers should retry after the supplied `Retry-After` interval.
 
-Let `P` be the UTF-8 pattern byte count, `N` the NFA state count, `D` the reachable DFA state count, `Eᵢ` the interval-event count for DFA state `i`, `T` the DFA transition count, and `R` the number of interval segments accumulated during determinization. When a Unicode category is first used, Hedwig converts the corresponding Go Unicode property tables into scalar intervals and normalizes them. If `U` is the number of scalar intervals emitted while building that category (including expansion of strided table entries, or the combined tables for `C` and `Cn`), this cold-cache step costs `O(U log U)` and is cached for later compilations. Parsing and Thompson construction are `O(P + N)`, excluding that one-time property-table preparation. For each DFA state, interval processing costs `O(Eᵢ log Eᵢ + N × Eᵢ)`: events are sorted, and each interval boundary scans an `N`-entry active-target vector and computes an epsilon closure. Subset construction can require exponentially many DFA states in the worst case, so `D`, `T`, the per-state event count, and total `R` are capped. Completion counting performs at most `256 × T` transition visits and uses integers bounded by the maximum language size of `85^256` strings (under 1,648 bits). The work budget charges big-integer multiplication and addition in proportion to their operand word counts. Generation is bounded by 256 DFA steps and performs big-integer rank arithmetic. The state caps, interval caps, work budget, output ceiling, and cache memory budget bound the retained and per-expression work; the implementation does not claim strictly linear complexity in pattern size.
+Let `P` be the UTF-8 pattern byte count, `N` the NFA state count, `D` the reachable DFA state count, `Eᵢ` the interval-event count for DFA state `i`, `T` the DFA transition count, and `R` the number of interval segments accumulated during determinization. When a Unicode category is first used, Hedwig converts the corresponding Go Unicode property tables into scalar intervals and normalizes them. If `U` is the number of scalar intervals emitted while building that category (including expansion of strided table entries, or the combined tables for `C` and `Cn`), this cold-cache step costs `O(U log U)` and is cached for later compilations. Parsing and Thompson construction are `O(P + N)`, excluding that one-time property-table preparation. For each DFA state, interval processing costs `O(Eᵢ log Eᵢ + N × Eᵢ)`: events are sorted, and each interval boundary scans an `N`-entry active-target vector and computes an epsilon closure. Subset construction can require exponentially many DFA states in the worst case, so `D`, `T`, the per-state event count, and total `R` are capped. Completion counting performs at most `256 × T` transition visits and uses integers bounded by the maximum language size of `62^256` strings (at most 1,525 bits). The work budget charges big-integer multiplication and addition in proportion to their operand word counts. Generation is bounded by 256 DFA steps and performs big-integer rank arithmetic. The state caps, interval caps, work budget, output ceiling, and cache memory budget bound the retained and per-expression work; the implementation does not claim strictly linear complexity in pattern size.
 
 ## Examples
 
@@ -122,10 +122,10 @@ Numeric six-character code:
 {"regex":"[0-9]{6}"}
 ```
 
-Alphanumeric code with separator:
+Eight-character alphanumeric code:
 
 ```json
-{"regex":"[A-Z0-9]{4}-[A-Z0-9]{4}"}
+{"regex":"[A-Z0-9]{8}"}
 ```
 
 Either `AB` or `CD`, followed by two digits:

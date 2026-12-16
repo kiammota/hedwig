@@ -689,9 +689,9 @@ components:
       description: >-
         A complete RFC 9485 I-Regexp expression. The expression defines every
         character in the generated value. Maximum input size is 1,024 UTF-8 bytes.
-        Generated values contain 1–256 printable ASCII characters (U+0021–U+007E, without spaces). See docs/code-generation.md
+        Generated values contain 1–256 ASCII letters or digits. See docs/code-generation.md
         for supported syntax and implementation limits.
-      example: '[A-Z0-9]{4}-[A-Z0-9]{4}'
+      example: '[A-Z0-9]{8}'
       x-maxUtf8Bytes: 1024
     RawCodeRequest:
       type: object

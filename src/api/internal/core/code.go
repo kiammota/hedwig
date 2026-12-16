@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/mail"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -126,8 +128,8 @@ func DefaultLimits() Limits {
 		MaxOwnerLength:             4096,
 		MaxAttempts:                5,
 		DefaultExpirationSeconds:   300,
-		MaxExpirationSeconds:       30 * 24 * 3600, // 2592000 (30 days)
-		MaxBodyBytes:               1 << 20,        // 1048576 (1 MiB)
+		MaxExpirationSeconds:       24 * 3600, // Verification codes must not live longer than 24 hours
+		MaxBodyBytes:               1 << 20,   // 1048576 (1 MiB)
 		SendCooldownSeconds:        60,
 		SendMaxPerRecipientPerHour: 5,
 		EvolutionMaxPerMinute:      30,
@@ -289,7 +291,7 @@ func GenerateDeliveryID() (string, error) {
 // ValidateOwner trims and validates an owner identifier.
 func ValidateOwner(raw string, maxLen int) (string, error) {
 	owner := strings.TrimSpace(raw)
-	if owner == "" || len(owner) > maxLen {
+	if owner == "" || len(owner) > maxLen || HasControlChar(owner) {
 		return "", &ValidationError{Message: fmt.Sprintf("owner is required (max %d characters)", maxLen)}
 	}
 	return owner, nil
@@ -314,7 +316,16 @@ func ValidCode(code string) bool {
 		return false
 	}
 	length := utf8.RuneCountInString(code)
-	return length >= MinCodeLength && length <= MaxCodeLength
+	if length < MinCodeLength || length > MaxCodeLength {
+		return false
+	}
+	for i := 0; i < len(code); i++ {
+		c := code[i]
+		if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+			return false
+		}
+	}
+	return true
 }
 
 // HasControlChar reports whether s contains any ASCII control character.
@@ -344,7 +355,7 @@ func ValidateEmailAddress(raw string) (string, error) {
 	if !ok || domain == "" || !strings.Contains(domain, ".") || strings.HasPrefix(domain, ".") || strings.HasSuffix(domain, ".") {
 		return "", &ValidationError{Message: "email domain must contain a dot"}
 	}
-	return addr.Address, nil
+	return strings.ToLower(addr.Address), nil
 }
 
 // ValidateE164Phone validates an E.164 phone number with leading +.
@@ -381,10 +392,12 @@ func MaskPhone(e164 string) string {
 	return "+" + digits[:2] + strings.Repeat("*", len(digits)-4) + digits[len(digits)-2:]
 }
 
-// HashRecipient returns the SHA-256 hex digest of service + NUL + normalized recipient.
+// HashRecipient returns an HMAC-SHA256 digest. HEDWIG_HASH_KEY must be a
+// random, installation-specific secret of at least 32 bytes.
 func HashRecipient(service, recipient string) string {
-	sum := sha256.Sum256([]byte(service + "\x00" + recipient))
-	return hex.EncodeToString(sum[:])
+	mac := hmac.New(sha256.New, []byte(os.Getenv("HEDWIG_HASH_KEY")))
+	_, _ = mac.Write([]byte(service + "\x00" + recipient))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // StatusRank returns the progression rank for forward-only status updates.

@@ -118,7 +118,7 @@ Code format and length are supplied per request with the required `regex` field.
 max_owner_length = 4096
 max_attempts = 5
 default_expiration_seconds = 300
-max_expiration_seconds = 2592000
+max_expiration_seconds = 86400
 max_body_bytes = 1048576
 send_cooldown_seconds = 60
 send_max_per_recipient_per_hour = 5

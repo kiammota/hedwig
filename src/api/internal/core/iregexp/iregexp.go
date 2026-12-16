@@ -46,13 +46,9 @@ var (
 // can trigger HTML or WhatsApp formatting when copied into messages.
 // Every generated code is intersected with this set during NFA construction.
 var outputAlphabet = runeSet{
-	{low: '!', high: '!'},
-	{low: '#', high: '%'},
-	{low: '(', high: ')'},
-	{low: '+', high: ';'},
-	{low: '=', high: '='},
-	{low: '?', high: '^'},
-	{low: 'a', high: '}'},
+	{low: '0', high: '9'},
+	{low: 'A', high: 'Z'},
+	{low: 'a', high: 'z'},
 }
 
 // Program is an immutable deterministic automaton compiled from an I-Regexp.

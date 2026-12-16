@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -58,6 +59,10 @@ func main() {
 }
 
 func run() error {
+	hashKey := strings.TrimSpace(os.Getenv("HEDWIG_HASH_KEY"))
+	if len(hashKey) < 32 {
+		return errors.New("HEDWIG_HASH_KEY must be set to at least 32 characters (generate with openssl rand -hex 32)")
+	}
 	consoleLogs := gateway.NewConsoleLogBuffer(500)
 	outputHandler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
 	slog.SetDefault(slog.New(gateway.NewConsoleLogHandler(consoleLogs, outputHandler)))

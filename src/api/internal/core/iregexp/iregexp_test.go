@@ -339,8 +339,8 @@ func TestDotExcludesLineTerminators(t *testing.T) {
 			t.Errorf("dot unexpectedly matched %q", value)
 		}
 	}
-	if !program.Match("A") || !program.Match("}") || program.Match("~") || program.Match("*") || program.Match(" ") || program.Match("é") {
-		t.Fatal("dot must be intersected with the safe printable-ASCII alphabet")
+	if !program.Match("A") || !program.Match("9") || program.Match("}") || program.Match("~") || program.Match("*") || program.Match(" ") || program.Match("é") {
+		t.Fatal("dot must be intersected with the ASCII alphanumeric output alphabet")
 	}
 }
 

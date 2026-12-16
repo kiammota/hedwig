@@ -56,13 +56,13 @@ func TestAnalyzeCodeSpaceReturnsExactCountAndChannelLimit(t *testing.T) {
 	}
 }
 
-func TestValidCodeUsesUnicodeScalarLengthBounds(t *testing.T) {
-	for _, code := range []string{"A", "é", strings.Repeat("界", 256)} {
+func TestValidCodeRequiresASCIIAlphanumericAndLengthBounds(t *testing.T) {
+	for _, code := range []string{"A", "aZ09", strings.Repeat("Z", 256)} {
 		if !core.ValidCode(code) {
 			t.Errorf("ValidCode(%q) = false, want true", code)
 		}
 	}
-	for _, code := range []string{"", strings.Repeat("x", 257), string([]byte{0xff})} {
+	for _, code := range []string{"", "é", "A-B", "A B", strings.Repeat("x", 257), string([]byte{0xff})} {
 		if core.ValidCode(code) {
 			t.Errorf("ValidCode(%q) = true, want false", code)
 		}

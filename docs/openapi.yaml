@@ -712,7 +712,7 @@ components:
       properties:
         owner: { type: string, minLength: 1, maxLength: 4096 }
         regex: { $ref: '#/components/schemas/IRegexp' }
-        expiration_seconds: { type: integer, minimum: 1, maximum: 2592000, default: 300 }
+        expiration_seconds: { type: integer, minimum: 1, maximum: 86400, default: 300 }
     CodeCreated:
       type: object
       required: [service, owner, code, expires_at]
@@ -729,7 +729,7 @@ components:
         owner: { type: string, minLength: 1, maxLength: 4096 }
         to: { type: string, format: email }
         regex: { $ref: '#/components/schemas/IRegexp' }
-        expiration_seconds: { type: integer, minimum: 1, maximum: 2592000 }
+        expiration_seconds: { type: integer, minimum: 1, maximum: 86400 }
         template: { type: string }
         locale: { type: string }
         variables:
@@ -752,7 +752,7 @@ components:
         owner: { type: string, minLength: 1, maxLength: 4096 }
         to: { type: string, pattern: '^\+[1-9][0-9]{1,14}$', description: 'E.164 phone number, for example +5511999990001' }
         regex: { allOf: [ { $ref: '#/components/schemas/IRegexp' } ], description: 'Required I-Regexp. At least one non-empty result of 15 characters or fewer must be possible.' }
-        expiration_seconds: { type: integer, minimum: 1, maximum: 2592000 }
+        expiration_seconds: { type: integer, minimum: 1, maximum: 86400 }
         template: { type: string, description: 'Optional. Defaults to `default`.' }
         locale: { type: string, description: 'Optional. Defaults to the service locale or `HEDWIG_DEFAULT_LOCALE`.' }
     SendWhatsAppResponse:

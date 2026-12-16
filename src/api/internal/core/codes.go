@@ -59,7 +59,7 @@ func (c *Codes) Validate(ctx context.Context, service, rawOwner, code string) (s
 		return "", false, &ValidationError{Message: "owner is required"}
 	}
 	if !ValidCode(code) {
-		return "", false, &ValidationError{Message: "owner and a code between 1 and 256 characters are required"}
+		return "", false, &ValidationError{Message: "owner and an ASCII alphanumeric code between 1 and 256 characters are required"}
 	}
 	valid, err := c.store.Validate(ctx, service, owner, code, c.now().UTC(), c.limits.MaxAttempts)
 	if err != nil {
